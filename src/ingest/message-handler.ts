@@ -24,7 +24,6 @@ export interface IncomingMessage {
   vCards?: string[];
   downloadMedia(): Promise<IncomingAttachment | undefined>;
   getChat(): Promise<{ name?: string | null }>;
-  getContact(): Promise<{ number: string }>;
 }
 
 export type IngestOutcome =
@@ -44,6 +43,7 @@ export interface IngestDeps {
     media: IncomingAttachment,
     kind: MediaKind,
   ): Promise<StoredMessage['media']>;
+  resolvePhoneFromLid(lid: string): Promise<string | null>;
   allowlist: readonly string[];
   logger: Logger;
 }
@@ -128,7 +128,7 @@ export async function ingestMessage(
   let senderPhone = phoneFromJid(message.author);
   if (!senderPhone && message.author?.endsWith('@lid')) {
     try {
-      senderPhone = phoneFromJid((await message.getContact()).number);
+      senderPhone = phoneFromJid(await deps.resolvePhoneFromLid(message.author));
     } catch (error) {
       deps.logger.warn(
         { messageId, groupId: message.from, senderId: message.author, error },

@@ -68,6 +68,10 @@ async function main(): Promise<void> {
         markSeen: (id) => buffer.markSeen(id),
         addMessage: (stored) => buffer.addMessage(stored),
         saveMedia: (id, media, kind) => mediaStore.save(id, media, kind),
+        resolvePhoneFromLid: async (lid) => {
+          const [mapping] = await client!.getContactLidAndPhone([lid]);
+          return mapping?.pn ?? null;
+        },
         allowlist: config.groups,
         logger,
       }).catch((error: unknown) => {

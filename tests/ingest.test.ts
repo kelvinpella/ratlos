@@ -24,7 +24,6 @@ function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
     hasMedia: false,
     downloadMedia: async () => undefined,
     getChat: async () => ({ name: 'Kariakoo Shoes' }),
-    getContact: async () => ({ number: '' }),
     ...overrides,
   };
 }
@@ -46,6 +45,7 @@ function deps(overrides: Partial<IngestDeps> = {}) {
         kind,
       };
     },
+    resolvePhoneFromLid: async () => null,
     allowlist,
     logger,
     ...overrides,
@@ -64,17 +64,32 @@ describe('ingestMessage', () => {
   });
 
   it('resolves a sender phone number when WhatsApp provides an LID author', async () => {
-    const { base, stored } = deps();
+    const { base, stored } = deps({
+      resolvePhoneFromLid: async (lid) => {
+        assert.equal(lid, '110737678684312@lid');
+        return '255754123456@c.us';
+      },
+    });
     const outcome = await ingestMessage(
-      incoming({
-        author: '110737678684312@lid',
-        getContact: async () => ({ number: '255754123456' }),
-      }),
+      incoming({ author: '110737678684312@lid' }),
       base,
     );
 
     assert.equal(outcome, 'stored');
     assert.equal(stored[0]!.senderPhone, '+255754123456');
+  });
+
+  it('does not treat the LID identifier itself as the sender phone number', async () => {
+    const { base, stored } = deps({
+      resolvePhoneFromLid: async (lid) => lid,
+    });
+    const outcome = await ingestMessage(
+      incoming({ author: '110737678684312@lid' }),
+      base,
+    );
+
+    assert.equal(outcome, 'stored');
+    assert.equal(stored[0]!.senderPhone, null);
   });
 
   it('skips private chats and logs', async () => {

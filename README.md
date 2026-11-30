@@ -6,7 +6,7 @@ It is a bridge: supplier content stays in the supplier's own words. Ratlos adds 
 
 ## How it works
 
-1. **Ingest** — the linked WhatsApp account listens for messages. Non-group messages, groups outside `SUPPLIER_GROUPS`, own messages, stickers and polls are skipped with a log line. Accepted messages are deduplicated by WhatsApp message id. If WhatsApp supplies a privacy-preserving `@lid` author ID, Ratlos asks WhatsApp for the contact's phone number. Media is downloaded to `DATA_DIR/media` for temporary staging.
+1. **Ingest** — the linked WhatsApp account listens for messages. Non-group messages, groups outside `SUPPLIER_GROUPS`, own messages, stickers and polls are skipped with a log line. Accepted messages are deduplicated by WhatsApp message id. If WhatsApp supplies a privacy-preserving `@lid` author ID, Ratlos uses WhatsApp's LID-to-phone lookup rather than treating the LID digits as a phone number. Media is downloaded to `DATA_DIR/media` for temporary staging.
 2. **Buffer** — each accepted message is appended to a per-group list in Redis, together with its sender, text, media reference and timestamp.
 3. **Aggregate** — every `AGGREGATOR_INTERVAL_MS` the aggregator checks each group's own last-activity time. An idle group is claimed atomically; its Redis message list is removed and the messages become one **Batch**. A new message in another group does not reset this group's inactivity window.
 4. **Publish** — each Batch is a BullMQ job. The worker sends media items sequentially, then the Shop Block:
@@ -143,5 +143,5 @@ The tests cover price extraction, Shop Block formatting, real-Redis group isolat
 
 - whatsapp-web.js drives WhatsApp Web through Chrome; this is unofficial automation and can get an account banned. Use a dedicated number.
 - WhatsApp may limit media posting rate. Ratlos publishes one Post at a time with a pause, which keeps bursts down but does not remove the risk.
-- Ratlos resolves `@lid` authors through WhatsApp's contact lookup when possible; if WhatsApp does not expose a number, the phone field becomes `-`.
+- Ratlos resolves `@lid` authors through WhatsApp's LID-to-phone mapping when possible; if WhatsApp does not expose a number, the phone field becomes `-`.
 - Channel posting requires channel admin rights for the linked account.
