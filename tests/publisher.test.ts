@@ -108,7 +108,7 @@ describe('createPostProcessor', () => {
 
     await processor(data);
 
-    assert.deepEqual(calls, ['media:2', 'file:document', "text:*🏪 Shop's name:*"]);
+    assert.deepEqual(calls, ['media:1', 'media:1', 'file:document', "text:*🏪 Shop's name:*"]);
     assert.equal(data.data.mediaDone, true);
     assert.equal(data.data.textDone, true);
   });
@@ -245,6 +245,7 @@ describe('createPostProcessor', () => {
 
     await assert.rejects(store.read(storedMedia.path), { code: 'ENOENT' });
     assert.deepEqual(publishJob.data.messages, []);
+    assert.deepEqual(publishJob.data.sentMediaIds, []);
   });
 
   it('retains media when publishing fails so the job can retry', async (t) => {
@@ -287,5 +288,65 @@ describe('createPostProcessor', () => {
       /channel unavailable/,
     );
     assert.deepEqual(await store.read(storedMedia.path), Buffer.from('image'));
+  });
+
+  it('does not resend media items acknowledged before a detached-frame failure', async () => {
+    const delivered: string[] = [];
+    let failSecondItem = true;
+    const sender: ChannelSender = {
+      async sendMediaItems(items) {
+        for (const item of items) {
+          if (item.filename === 'second.jpg' && failSecondItem) {
+            failSecondItem = false;
+            throw new Error('Attempted to use detached Frame');
+          }
+          delivered.push(item.filename ?? '');
+        }
+      },
+      async sendFile() {},
+      async sendText() {},
+    };
+    const processor = createPostProcessor({
+      sender,
+      mediaStore,
+      logger,
+      defaultCurrency: 'TSh',
+      albumChunkSize: 10,
+      mediaToTextDelayMs: 0,
+      postPaceMs: 0,
+      sleep: async () => {},
+    });
+    const publishJob = job({
+      batchId: 'b7',
+      groupId: '1203@g.us',
+      groupName: 'Shop',
+      channelId: '999@newsletter',
+      createdAt: 1,
+      messages: [
+        message({
+          id: 'img1',
+          media: {
+            path: 'media/1.jpg',
+            mimetype: 'image/jpeg',
+            filename: 'first.jpg',
+            kind: 'image',
+          },
+        }),
+        message({
+          id: 'img2',
+          media: {
+            path: 'media/2.jpg',
+            mimetype: 'image/jpeg',
+            filename: 'second.jpg',
+            kind: 'image',
+          },
+        }),
+      ],
+    });
+
+    await assert.rejects(processor(publishJob), /Attempted to use detached Frame/);
+    await processor(publishJob);
+
+    assert.deepEqual(delivered, ['first.jpg', 'second.jpg']);
   });
 });

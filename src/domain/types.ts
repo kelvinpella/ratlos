@@ -31,6 +31,7 @@ export interface PostBatch {
 export interface PublishJobData extends PostBatch {
   channelId: string;
   mediaDone?: boolean;
+  sentMediaIds?: string[];
   textDone?: boolean;
 }
 

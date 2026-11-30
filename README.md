@@ -124,6 +124,7 @@ The compose stack runs Redis and the app, with named volumes for the session/med
 - Duplicate events are ignored by WhatsApp message id.
 - The deduplication marker contains only the message ID and expires after 24 hours.
 - A group is claimed with a Redis lock, so two aggregator instances cannot claim the same Batch. Batch job ids are content-derived; completion flags prevent retries from replaying a stage already marked complete.
+- Each successfully acknowledged media item is checkpointed, so retries skip earlier items in a partially sent Post. If WhatsApp accepts an item but the client loses its response during a frame detach, delivery of that particular item is uncertain and it may be repeated.
 - The raw per-group message list and activity metadata are removed when claimed. If enqueueing fails, messages are restored so they can be retried.
 - Jobs retry three times with exponential backoff. After successful publishing, message contents are cleared from the completed job; its ID is retained for up to seven days (capped at 1,000 completed jobs) to prevent duplicate enqueueing.
 - Failed jobs stay in BullMQ's failed set, including their job payload, for inspection. Their staged media files are retained until publishing succeeds or the age-based media sweep removes them.

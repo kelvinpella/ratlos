@@ -53,9 +53,10 @@ async function loadPayload(
 }
 
 async function sendMedia(
-  data: PublishJobData,
+  job: Job<PublishJobData>,
   deps: PostProcessorDeps,
 ): Promise<number> {
+  const data = job.data;
   const imageVideoMessages = data.messages.filter(
     (message) => message.media?.kind === 'image' || message.media?.kind === 'video',
   );
@@ -64,23 +65,28 @@ async function sendMedia(
   );
 
   let sent = 0;
+  const sentMediaIds = new Set(data.sentMediaIds ?? []);
 
   for (const group of chunk(imageVideoMessages, deps.albumChunkSize)) {
-    const payloads: MediaPayload[] = [];
     for (const message of group) {
+      if (sentMediaIds.has(message.id)) continue;
       const payload = await loadPayload(message, deps.mediaStore, deps.logger);
-      if (payload) payloads.push(payload);
-    }
-    if (payloads.length > 0) {
-      await deps.sender.sendMediaItems(payloads);
-      sent += payloads.length;
+      if (!payload) continue;
+
+      await deps.sender.sendMediaItems([payload]);
+      sentMediaIds.add(message.id);
+      await job.updateData({ ...job.data, sentMediaIds: [...sentMediaIds] });
+      sent += 1;
     }
   }
 
   for (const message of fileMessages) {
+    if (sentMediaIds.has(message.id)) continue;
     const payload = await loadPayload(message, deps.mediaStore, deps.logger);
     if (!payload) continue;
     await deps.sender.sendFile(payload, message.media!.kind);
+    sentMediaIds.add(message.id);
+    await job.updateData({ ...job.data, sentMediaIds: [...sentMediaIds] });
     sent += 1;
   }
 
@@ -110,7 +116,7 @@ export function createPostProcessor(deps: PostProcessorDeps) {
     let sentMedia = 0;
 
     if (!data.mediaDone) {
-      sentMedia = await sendMedia(data, deps);
+      sentMedia = await sendMedia(job, deps);
       await job.updateData({ ...job.data, mediaDone: true });
       if (sentMedia > 0) {
         await sleep(deps.mediaToTextDelayMs);
@@ -124,7 +130,7 @@ export function createPostProcessor(deps: PostProcessorDeps) {
     }
 
     await cleanupMedia(data, deps);
-    await job.updateData({ ...job.data, messages: [] });
+    await job.updateData({ ...job.data, messages: [], sentMediaIds: [] });
     await sleep(deps.postPaceMs);
 
     deps.logger.info(
