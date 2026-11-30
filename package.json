@@ -1,0 +1,32 @@
+{
+  "name": "ratlos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WhatsApp bridge that republishes Kariakoo supplier group posts to a channel",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "start:bridge": "ROLE=bridge tsx src/main.ts",
+    "start:aggregator": "ROLE=aggregator tsx src/main.ts",
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "bullmq": "^6.7.10",
+    "dotenv": "^18.0.10",
+    "ioredis": "^6.1.0",
+    "pino": "^10.4.0",
+    "qrcode-terminal": "^0.12.0",
+    "tsx": "^4.23.15",
+    "whatsapp-web.js": "^1.34.8"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/qrcode-terminal": "^0.12.2",
+    "typescript": "^5.9.3"
+  }
+}
