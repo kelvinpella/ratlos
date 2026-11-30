@@ -41,7 +41,7 @@ export interface MediaPayload {
 }
 
 export interface ChannelSender {
-  sendAlbum(items: MediaPayload[]): Promise<void>;
+  sendMediaItems(items: MediaPayload[]): Promise<void>;
   sendFile(item: MediaPayload, kind: MediaKind): Promise<void>;
   sendText(text: string): Promise<void>;
 }

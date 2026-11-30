@@ -30,7 +30,7 @@ describe('joinMessageText', () => {
 });
 
 describe('formatPost', () => {
-  it('renders all fields with emoji and bullets', () => {
+  it('renders bold field headings with separate content and space-separated prices', () => {
     const text = formatPost({
       groupName: 'Kariakoo Shoes',
       messages: [
@@ -42,14 +42,19 @@ describe('formatPost', () => {
     assert.equal(
       text,
       [
-        "🏪 Shop's name: Kariakoo Shoes",
-        "📝 Shop's message: New arrivals available",
+        "*🏪 Shop's name:*",
+        'Kariakoo Shoes',
+        '',
+        "*📝 Shop's message:*",
+        'New arrivals available',
         'Sizes 38-44, TSh 45,000',
         'TSh 30,000',
-        "💰 Shop's Price:",
-        '• TSh 45,000',
-        '• TSh 30,000',
-        "📞 Shop's Phone: +255754999999",
+        '',
+        "*💰 Shop's Price:*",
+        'TSh 45,000 TSh 30,000',
+        '',
+        "*📞 Shop's Phone:*",
+        '+255754999999',
       ].join('\n'),
     );
   });
@@ -63,10 +68,17 @@ describe('formatPost', () => {
     assert.equal(
       text,
       [
-        "🏪 Shop's name: Kariakoo Bags",
-        "📝 Shop's message: -",
-        "💰 Shop's Price: -",
-        "📞 Shop's Phone: -",
+        "*🏪 Shop's name:*",
+        'Kariakoo Bags',
+        '',
+        "*📝 Shop's message:*",
+        '-',
+        '',
+        "*💰 Shop's Price:*",
+        '-',
+        '',
+        "*📞 Shop's Phone:*",
+        '-',
       ].join('\n'),
     );
   });
@@ -79,6 +91,6 @@ describe('formatPost', () => {
         message({ senderPhone: null, text: 'photo', type: 'image' }),
       ],
     });
-    assert.match(text, /📞 Shop's Phone: \+255754000000/);
+    assert.ok(text.includes("*📞 Shop's Phone:*\n+255754000000"));
   });
 });

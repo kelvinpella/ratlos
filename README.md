@@ -6,22 +6,29 @@ It is a bridge: supplier content stays in the supplier's own words. Ratlos adds 
 
 ## How it works
 
-1. **Ingest** — the linked WhatsApp account listens for messages. Non-group messages, groups outside `SUPPLIER_GROUPS`, own messages, stickers and polls are skipped with a log line. Media is downloaded immediately, deduplicated by WhatsApp message id, and stored under `DATA_DIR/media`.
+1. **Ingest** — the linked WhatsApp account listens for messages. Non-group messages, groups outside `SUPPLIER_GROUPS`, own messages, stickers and polls are skipped with a log line. Accepted messages are deduplicated by WhatsApp message id. If WhatsApp supplies a privacy-preserving `@lid` author ID, Ratlos asks WhatsApp for the contact's phone number. Media is downloaded to `DATA_DIR/media` for temporary staging.
 2. **Buffer** — each accepted message is appended to a per-group list in Redis, together with its sender, text, media reference and timestamp.
-3. **Aggregate** — every `AGGREGATOR_INTERVAL_MS` the aggregator looks for groups whose newest message is at least `INACTIVITY_MS` old. An idle group is claimed atomically (a Redis Lua script with a lock) and its messages become one **Batch**.
-4. **Publish** — each Batch is a BullMQ job. The worker sends media first — images and videos as albums of up to 10, then audio and documents individually — and then the Shop Block:
+3. **Aggregate** — every `AGGREGATOR_INTERVAL_MS` the aggregator checks each group's own last-activity time. An idle group is claimed atomically; its Redis message list is removed and the messages become one **Batch**. A new message in another group does not reset this group's inactivity window.
+4. **Publish** — each Batch is a BullMQ job. The worker sends media items sequentially, then the Shop Block:
 
 ```
-🏪 Shop's name: Kariakoo Shoes
-📝 Shop's message: New arrivals available
+*🏪 Shop's name:*
+Kariakoo Shoes
+
+*📝 Shop's message:*
+New arrivals available
 Sizes 38–44
-💰 Shop's Price:
-• TSh 45,000
-• USD 12
-📞 Shop's Phone: +255754123456
+
+*💰 Shop's Price:*
+TSh 45,000 USD 12
+
+*📞 Shop's Phone:*
++255754123456
 ```
 
-Missing message, prices or phone render as `-`. A media-only Batch still gets a Shop Block so every album is attributed.
+Missing message, prices or phone render as `-`. A media-only Batch still gets a Shop Block so every Post is attributed. WhatsApp channel media is sent as individual messages, not as a multi-image album.
+
+After a Post succeeds, Ratlos deletes its staged media files and clears the message payload from the completed BullMQ job. Media for a failed or retrying job stays staged until it succeeds or is removed by the `MEDIA_TTL_MS` sweep.
 
 ## Requirements
 
@@ -77,7 +84,7 @@ You can add a temporary `console.log(await client.getChannels())` in `src/whatsa
 | `SESSION_DIR` | `$DATA_DIR/session` | WhatsApp session (must persist) |
 | `AGGREGATOR_INTERVAL_MS` | `60000` | How often the aggregator runs |
 | `INACTIVITY_MS` | `60000` | Rolling inactivity window per group |
-| `ALBUM_CHUNK_SIZE` | `10` | Media per album (max 10) |
+| `ALBUM_CHUNK_SIZE` | `10` | Image/video items grouped for processing at a time; each is sent individually |
 | `MEDIA_TO_TEXT_DELAY_MS` | `1500` | Pause between media and the Shop Block |
 | `POST_PACE_MS` | `3000` | Pause after each published Post |
 | `MEDIA_TTL_MS` | `86400000` | Age at which unpublished media is swept |
@@ -115,10 +122,12 @@ The compose stack runs Redis and the app, with named volumes for the session/med
 ## Reliability
 
 - Duplicate events are ignored by WhatsApp message id.
-- A group is claimed with a Redis lock, so two aggregator instances cannot publish the same Batch. Batch job ids are content-derived, so duplicate ticks and retries cannot double-publish.
-- Jobs retry three times with exponential backoff. The `mediaDone` flag makes a retry skip media that already went out.
-- Failed jobs stay in BullMQ's failed set, their media files are retained, and the failure is logged.
-- If enqueueing fails after the buffer was claimed, the messages are restored to Redis. A process crash in the few milliseconds between claiming and enqueueing can still drop that Batch; it does not corrupt any other group's buffer.
+- The deduplication marker contains only the message ID and expires after 24 hours.
+- A group is claimed with a Redis lock, so two aggregator instances cannot claim the same Batch. Batch job ids are content-derived; completion flags prevent retries from replaying a stage already marked complete.
+- The raw per-group message list and activity metadata are removed when claimed. If enqueueing fails, messages are restored so they can be retried.
+- Jobs retry three times with exponential backoff. After successful publishing, message contents are cleared from the completed job; its ID is retained for up to seven days (capped at 1,000 completed jobs) to prevent duplicate enqueueing.
+- Failed jobs stay in BullMQ's failed set, including their job payload, for inspection. Their staged media files are retained until publishing succeeds or the age-based media sweep removes them.
+- A process crash in the few milliseconds between claiming a group and enqueueing its job can still drop that Batch; it does not corrupt any other group's buffer.
 
 ## Tests
 
@@ -127,11 +136,11 @@ npm run typecheck
 npm test
 ```
 
-The tests cover price extraction, Shop Block formatting, the inactivity/enqueue tick, message filtering, and the publisher's media/text staging.
+The tests cover price extraction, Shop Block formatting, real-Redis group isolation and cleanup, message filtering, and publisher media/text staging. Redis integration tests start a disposable local `redis-server`; they skip if it is unavailable.
 
 ## Caveats
 
 - whatsapp-web.js drives WhatsApp Web through Chrome; this is unofficial automation and can get an account banned. Use a dedicated number.
-- WhatsApp may limit album size and posting rate. Ratlos publishes one Post at a time with a pause, which keeps bursts down but does not remove the risk.
-- Hidden sender numbers (`@lid`) cannot be resolved; the phone field becomes `-`.
+- WhatsApp may limit media posting rate. Ratlos publishes one Post at a time with a pause, which keeps bursts down but does not remove the risk.
+- Ratlos resolves `@lid` authors through WhatsApp's contact lookup when possible; if WhatsApp does not expose a number, the phone field becomes `-`.
 - Channel posting requires channel admin rights for the linked account.

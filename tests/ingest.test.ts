@@ -24,6 +24,7 @@ function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
     hasMedia: false,
     downloadMedia: async () => undefined,
     getChat: async () => ({ name: 'Kariakoo Shoes' }),
+    getContact: async () => ({ number: '' }),
     ...overrides,
   };
 }
@@ -60,6 +61,20 @@ describe('ingestMessage', () => {
     assert.equal(stored[0]!.groupName, 'Kariakoo Shoes');
     assert.equal(stored[0]!.senderPhone, '+255754123456');
     assert.equal(stored[0]!.timestamp, 1_700_000_000_000);
+  });
+
+  it('resolves a sender phone number when WhatsApp provides an LID author', async () => {
+    const { base, stored } = deps();
+    const outcome = await ingestMessage(
+      incoming({
+        author: '110737678684312@lid',
+        getContact: async () => ({ number: '255754123456' }),
+      }),
+      base,
+    );
+
+    assert.equal(outcome, 'stored');
+    assert.equal(stored[0]!.senderPhone, '+255754123456');
   });
 
   it('skips private chats and logs', async () => {

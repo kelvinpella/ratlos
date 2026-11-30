@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import pino from 'pino';
 import type { Job } from 'bullmq';
 import { createPostProcessor } from '../src/publishing/post-processor';
+import { MediaStore } from '../src/media/media-store';
 import type {
   ChannelSender,
   MediaKind,
-  MediaPayload,
   PublishJobData,
   StoredMessage,
 } from '../src/domain/types';
@@ -40,11 +43,9 @@ function job(data: PublishJobData): Job<PublishJobData> {
 
 function recorder() {
   const calls: string[] = [];
-  const albums: MediaPayload[][] = [];
   const sender: ChannelSender = {
-    async sendAlbum(items) {
-      calls.push(`album:${items.length}`);
-      albums.push(items);
+    async sendMediaItems(items) {
+      calls.push(`media:${items.length}`);
     },
     async sendFile(_item, kind: MediaKind) {
       calls.push(`file:${kind}`);
@@ -53,7 +54,7 @@ function recorder() {
       calls.push(`text:${text.split('\n')[0]}`);
     },
   };
-  return { calls, albums, sender };
+  return { calls, sender };
 }
 
 const mediaStore = {
@@ -64,7 +65,7 @@ const mediaStore = {
 };
 
 describe('createPostProcessor', () => {
-  it('sends albums, then other files, then the formatted text block', async () => {
+  it('sends image/video media, then other files, then the formatted text block', async () => {
     const { calls, sender } = recorder();
     const processor = createPostProcessor({
       sender,
@@ -107,12 +108,12 @@ describe('createPostProcessor', () => {
 
     await processor(data);
 
-    assert.deepEqual(calls, ['album:2', 'file:document', "text:🏪 Shop's name: Kariakoo Shoes"]);
+    assert.deepEqual(calls, ['media:2', 'file:document', "text:*🏪 Shop's name:*"]);
     assert.equal(data.data.mediaDone, true);
     assert.equal(data.data.textDone, true);
   });
 
-  it('skips media on retry when the album already went out', async () => {
+  it('skips media on retry when it was already published', async () => {
     const { calls, sender } = recorder();
     const processor = createPostProcessor({
       sender,
@@ -142,7 +143,7 @@ describe('createPostProcessor', () => {
       }),
     );
 
-    assert.deepEqual(calls, ["text:🏪 Shop's name: Shop"]);
+    assert.deepEqual(calls, ["text:*🏪 Shop's name:*"]);
   });
 
   it('still posts the text block when a media file is missing on disk', async () => {
@@ -179,6 +180,112 @@ describe('createPostProcessor', () => {
       }),
     );
 
-    assert.deepEqual(calls, ["text:🏪 Shop's name: Shop"]);
+    assert.deepEqual(calls, ["text:*🏪 Shop's name:*"]);
+  });
+
+  it('does not resend the Shop Block when it was already published', async () => {
+    const { calls, sender } = recorder();
+    const processor = createPostProcessor({
+      sender,
+      mediaStore,
+      logger,
+      defaultCurrency: 'TSh',
+      albumChunkSize: 10,
+      mediaToTextDelayMs: 0,
+      postPaceMs: 0,
+      sleep: async () => {},
+    });
+
+    await processor(
+      job({
+        batchId: 'b6',
+        groupId: '1203@g.us',
+        groupName: 'Shop',
+        channelId: '999@newsletter',
+        createdAt: 1,
+        mediaDone: true,
+        textDone: true,
+        messages: [message({ text: 'already sent' })],
+      }),
+    );
+
+    assert.deepEqual(calls, []);
+  });
+
+  it('deletes media and message contents after successful publishing', async (t) => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'ratlos-publisher-'));
+    t.after(() => rm(dataDir, { recursive: true, force: true }));
+    const store = new MediaStore(dataDir);
+    const storedMedia = await store.save(
+      'img1',
+      { mimetype: 'image/jpeg', data: Buffer.from('image').toString('base64') },
+      'image',
+    );
+    const { sender } = recorder();
+    const publishJob = job({
+      batchId: 'b4',
+      groupId: '1203@g.us',
+      groupName: 'Shop',
+      channelId: '999@newsletter',
+      createdAt: 1,
+      messages: [message({ id: 'img1', media: storedMedia })],
+    });
+    const processor = createPostProcessor({
+      sender,
+      mediaStore: store,
+      logger,
+      defaultCurrency: 'TSh',
+      albumChunkSize: 10,
+      mediaToTextDelayMs: 0,
+      postPaceMs: 0,
+      sleep: async () => {},
+    });
+
+    await processor(publishJob);
+
+    await assert.rejects(store.read(storedMedia.path), { code: 'ENOENT' });
+    assert.deepEqual(publishJob.data.messages, []);
+  });
+
+  it('retains media when publishing fails so the job can retry', async (t) => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'ratlos-publisher-'));
+    t.after(() => rm(dataDir, { recursive: true, force: true }));
+    const store = new MediaStore(dataDir);
+    const storedMedia = await store.save(
+      'img1',
+      { mimetype: 'image/jpeg', data: Buffer.from('image').toString('base64') },
+      'image',
+    );
+    const processor = createPostProcessor({
+      sender: {
+        async sendMediaItems() {
+          throw new Error('channel unavailable');
+        },
+        async sendFile() {},
+        async sendText() {},
+      },
+      mediaStore: store,
+      logger,
+      defaultCurrency: 'TSh',
+      albumChunkSize: 10,
+      mediaToTextDelayMs: 0,
+      postPaceMs: 0,
+      sleep: async () => {},
+    });
+
+    await assert.rejects(
+      processor(
+        job({
+          batchId: 'b5',
+          groupId: '1203@g.us',
+          groupName: 'Shop',
+          channelId: '999@newsletter',
+          createdAt: 1,
+          messages: [message({ id: 'img1', media: storedMedia })],
+        }),
+      ),
+      /channel unavailable/,
+    );
+    assert.deepEqual(await store.read(storedMedia.path), Buffer.from('image'));
   });
 });

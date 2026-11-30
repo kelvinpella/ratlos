@@ -24,6 +24,7 @@ export interface IncomingMessage {
   vCards?: string[];
   downloadMedia(): Promise<IncomingAttachment | undefined>;
   getChat(): Promise<{ name?: string | null }>;
+  getContact(): Promise<{ number: string }>;
 }
 
 export type IngestOutcome =
@@ -124,6 +125,18 @@ export async function ingestMessage(
     return 'skipped-duplicate';
   }
 
+  let senderPhone = phoneFromJid(message.author);
+  if (!senderPhone && message.author?.endsWith('@lid')) {
+    try {
+      senderPhone = phoneFromJid((await message.getContact()).number);
+    } catch (error) {
+      deps.logger.warn(
+        { messageId, groupId: message.from, senderId: message.author, error },
+        'could not resolve sender phone from LID',
+      );
+    }
+  }
+
   const textParts: string[] = [];
   const body = message.body?.trim();
   if (body) textParts.push(body);
@@ -170,7 +183,7 @@ export async function ingestMessage(
     groupName: groupName?.trim() || message.from,
     timestamp: message.timestamp * 1_000,
     senderId: message.author ?? null,
-    senderPhone: phoneFromJid(message.author),
+    senderPhone,
     type: message.type,
     text,
     media,

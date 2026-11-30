@@ -26,14 +26,12 @@ export function formatPost(
   const prices = extractPrices(message, defaultCurrency);
   const phone = lastSenderPhone(batch.messages);
 
-  const priceBlock = prices.length
-    ? `\n${prices.map((price) => `• ${price}`).join('\n')}`
-    : ' -';
+  const fields: [string, string][] = [
+    ["🏪 Shop's name:", batch.groupName.trim() || '-'],
+    ["📝 Shop's message:", message || '-'],
+    ["💰 Shop's Price:", prices.join(' ') || '-'],
+    ["📞 Shop's Phone:", phone ?? '-'],
+  ];
 
-  return [
-    `🏪 Shop's name: ${batch.groupName.trim() || '-'}`,
-    `📝 Shop's message: ${message || '-'}`,
-    `💰 Shop's Price:${priceBlock}`,
-    `📞 Shop's Phone: ${phone ?? '-'}`,
-  ].join('\n');
+  return fields.map(([label, value]) => `*${label}*\n${value}`).join('\n\n');
 }

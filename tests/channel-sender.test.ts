@@ -14,7 +14,7 @@ describe('WhatsAppChannelSender', () => {
     } as unknown as WhatsApp.Client;
     const sender = new WhatsAppChannelSender(client, 'channel@newsletter', pino({ level: 'silent' }));
 
-    await sender.sendAlbum([
+    await sender.sendMediaItems([
       { mimetype: 'image/jpeg', base64: 'aW1hZ2UtMQ==', filename: null },
       { mimetype: 'image/jpeg', base64: 'aW1hZ2UtMg==', filename: null },
     ]);

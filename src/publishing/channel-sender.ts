@@ -12,7 +12,7 @@ export class WhatsAppChannelSender implements ChannelSender {
     private readonly logger: Logger,
   ) {}
 
-  async sendAlbum(items: MediaPayload[]): Promise<void> {
+  async sendMediaItems(items: MediaPayload[]): Promise<void> {
     if (items.length === 0) return;
     const medias = items.map(
       (item) => new MessageMedia(item.mimetype, item.base64, item.filename ?? undefined),

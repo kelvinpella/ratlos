@@ -8,12 +8,20 @@ const LOCK_TTL_MS = 30_000;
 
 const CLAIM_SCRIPT = `
 local last = tonumber(redis.call('GET', KEYS[2]) or '0')
-if last == 0 then return nil end
+if last == 0 then
+  if redis.call('LLEN', KEYS[1]) == 0 then
+    redis.call('DEL', KEYS[2])
+    redis.call('SREM', KEYS[4], ARGV[5])
+  end
+  return nil
+end
 if (tonumber(ARGV[1]) - last) < tonumber(ARGV[2]) then return nil end
 local lock = redis.call('SET', KEYS[3], ARGV[4], 'NX', 'PX', ARGV[3])
 if not lock then return nil end
 local items = redis.call('LRANGE', KEYS[1], 0, -1)
 redis.call('DEL', KEYS[1])
+redis.call('DEL', KEYS[2])
+redis.call('SREM', KEYS[4], ARGV[5])
 return items
 `;
 
@@ -42,7 +50,10 @@ export interface MessageBuffer {
 }
 
 export class RedisMessageBuffer implements MessageBuffer {
-  constructor(private readonly redis: Redis) {}
+  constructor(
+    private readonly redis: Redis,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   /** Returns true if this message id has not been seen before. */
   async markSeen(messageId: string): Promise<boolean> {
@@ -61,7 +72,7 @@ export class RedisMessageBuffer implements MessageBuffer {
     const results = await this.redis
       .multi()
       .rpush(groupKey, JSON.stringify(message))
-      .set(activityKey(message.groupId), String(Date.now()))
+      .set(activityKey(message.groupId), String(this.now()))
       .sadd(GROUPS_KEY, message.groupId)
       .exec();
 
@@ -82,14 +93,16 @@ export class RedisMessageBuffer implements MessageBuffer {
   ): Promise<string[] | null> {
     const result = (await this.redis.eval(
       CLAIM_SCRIPT,
-      3,
+      4,
       messagesKey(groupId),
       activityKey(groupId),
       lockKey(groupId),
+      GROUPS_KEY,
       String(now),
       String(inactivityMs),
       String(LOCK_TTL_MS),
       randomUUID(),
+      groupId,
     )) as string[] | null;
 
     if (result === null) return null;
@@ -107,7 +120,13 @@ export class RedisMessageBuffer implements MessageBuffer {
     for (const payload of payloads) {
       transaction.rpush(groupKey, payload);
     }
-    transaction.set(activityKey(groupId), String(Date.now()));
-    await transaction.exec();
+    transaction.set(activityKey(groupId), String(this.now()));
+    transaction.sadd(GROUPS_KEY, groupId);
+    const results = await transaction.exec();
+
+    if (!results) throw new Error('Redis transaction aborted while restoring messages');
+    for (const [error] of results) {
+      if (error) throw error;
+    }
   }
 }

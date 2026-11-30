@@ -30,7 +30,7 @@ describe('loadConfig', () => {
     );
   });
 
-  it('caps album chunks at 10', () => {
+  it('caps image/video processing chunks at 10', () => {
     assert.equal(loadConfig({ ...valid, ALBUM_CHUNK_SIZE: '25' }).albumChunkSize, 10);
   });
 });

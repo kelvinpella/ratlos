@@ -47,7 +47,7 @@ async function loadPayload(
       filename: media.filename,
     };
   } catch (error) {
-    logger.warn({ messageId: message.id, path: media.path, error }, 'media file is missing');
+    logger.warn({ messageId: message.id, path: media.path, err: error }, 'media file is missing');
     return null;
   }
 }
@@ -56,7 +56,7 @@ async function sendMedia(
   data: PublishJobData,
   deps: PostProcessorDeps,
 ): Promise<number> {
-  const albumMessages = data.messages.filter(
+  const imageVideoMessages = data.messages.filter(
     (message) => message.media?.kind === 'image' || message.media?.kind === 'video',
   );
   const fileMessages = data.messages.filter(
@@ -65,14 +65,14 @@ async function sendMedia(
 
   let sent = 0;
 
-  for (const group of chunk(albumMessages, deps.albumChunkSize)) {
+  for (const group of chunk(imageVideoMessages, deps.albumChunkSize)) {
     const payloads: MediaPayload[] = [];
     for (const message of group) {
       const payload = await loadPayload(message, deps.mediaStore, deps.logger);
       if (payload) payloads.push(payload);
     }
     if (payloads.length > 0) {
-      await deps.sender.sendAlbum(payloads);
+      await deps.sender.sendMediaItems(payloads);
       sent += payloads.length;
     }
   }
@@ -93,15 +93,14 @@ async function cleanupMedia(data: PublishJobData, deps: PostProcessorDeps): Prom
     try {
       await deps.mediaStore.remove(message.media.path);
     } catch (error) {
-      deps.logger.warn({ messageId: message.id, error }, 'failed to delete published media');
+      deps.logger.warn({ messageId: message.id, err: error }, 'failed to delete published media');
     }
   }
 }
 
 /**
- * One job = one group post. Media goes first (albums for photos/videos, single
- * sends for audio/docs), then the formatted shop block. The mediaDone flag makes
- * retries skip media that was already published.
+ * One job = one group post. Images/videos go first, then audio/documents, then
+ * the formatted shop block. Completion flags make retries skip published content.
  */
 export function createPostProcessor(deps: PostProcessorDeps) {
   const sleep = deps.sleep ?? defaultSleep;
@@ -118,11 +117,14 @@ export function createPostProcessor(deps: PostProcessorDeps) {
       }
     }
 
-    const text = formatPost(data, deps.defaultCurrency);
-    await deps.sender.sendText(text);
-    await job.updateData({ ...job.data, textDone: true });
+    if (!data.textDone) {
+      const text = formatPost(data, deps.defaultCurrency);
+      await deps.sender.sendText(text);
+      await job.updateData({ ...job.data, textDone: true });
+    }
 
     await cleanupMedia(data, deps);
+    await job.updateData({ ...job.data, messages: [] });
     await sleep(deps.postPaceMs);
 
     deps.logger.info(
