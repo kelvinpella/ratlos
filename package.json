@@ -11,7 +11,9 @@
     "start": "tsx src/main.ts",
     "start:bridge": "ROLE=bridge tsx src/main.ts",
     "start:aggregator": "ROLE=aggregator tsx src/main.ts",
-    "dev": "tsx watch src/main.ts",
+    "postinstall": "node scripts/patch-whatsapp-web.js",
+    "dev": "node --import tsx scripts/dev.ts",
+    "dev:app": "node --watch --import tsx src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts"
   },

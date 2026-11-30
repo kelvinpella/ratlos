@@ -41,12 +41,12 @@ export function startPublisherWorker(options: PublisherWorkerOptions): Worker<Pu
   });
   worker.on('failed', (job, error) => {
     options.logger.error(
-      { jobId: job?.id, batchId: job?.data.batchId, error },
+      { jobId: job?.id, batchId: job?.data.batchId, err: error },
       'publish job failed',
     );
   });
   worker.on('error', (error) => {
-    options.logger.error({ error }, 'publish worker error');
+    options.logger.error({ err: error }, 'publish worker error');
   });
 
   return worker;

@@ -30,6 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+COPY scripts/patch-whatsapp-web.js ./scripts/patch-whatsapp-web.js
 RUN npm ci --omit=dev
 
 COPY tsconfig.json ./

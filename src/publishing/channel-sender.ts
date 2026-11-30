@@ -18,18 +18,13 @@ export class WhatsAppChannelSender implements ChannelSender {
       (item) => new MessageMedia(item.mimetype, item.base64, item.filename ?? undefined),
     );
 
-    if (medias.length === 1) {
-      await this.client.sendMessage(this.channelId, medias[0]!);
-      return;
+    if (medias.length > 1) {
+      this.logger.info({ count: medias.length }, 'sending media items individually to channel');
     }
 
-    this.logger.info({ count: medias.length }, 'sending media album to channel');
-    // whatsapp-web.js accepts an array of MessageMedia for albums at runtime,
-    // but its typings only declare Contact arrays.
-    // sendMediaAsAlbum is supported by the runtime but missing from the typings.
-    await this.client.sendMessage(this.channelId, medias as never, {
-      sendMediaAsAlbum: true,
-    } as never);
+    for (const media of medias) {
+      await this.client.sendMessage(this.channelId, media);
+    }
   }
 
   async sendFile(item: MediaPayload, kind: MediaKind): Promise<void> {

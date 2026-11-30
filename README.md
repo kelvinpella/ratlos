@@ -44,6 +44,16 @@ Scan the QR code printed in the terminal with the account that should post. The 
 - `CHANNEL_ID` is the channel JID (`120363…@newsletter`), not its display name.
 - `SUPPLIER_GROUPS` accepts group JIDs (`120363…@g.us`) and/or exact group names, comma separated. Without an entry, nothing is bridged. It is not named `GROUPS` because bash reserves that variable, which breaks `GROUPS=… npm start`.
 
+## Development
+
+```bash
+npm run dev
+```
+
+One command runs everything in the foreground: it starts a local `redis-server` if nothing answers on `REDIS_URL`, then runs the app (`ROLE=all`, so WhatsApp ingest + aggregator + publisher) with Node's watch mode. Editing a file in `src/` restarts the app; Ctrl+C kills both the app and the Redis it started. If Redis was already running, `npm run dev` leaves it alone.
+
+If you manage Redis yourself, `npm run dev:app` runs just the watcher. `npm run dev` respects an explicit `ROLE`, so `ROLE=aggregator npm run dev` starts only the aggregator.
+
 ### Finding IDs
 
 While logged in, the channel JID and group JIDs are visible through the library:
