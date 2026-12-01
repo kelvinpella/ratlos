@@ -7,26 +7,48 @@ const SEEN_TTL_SECONDS = 24 * 60 * 60;
 const LOCK_TTL_MS = 30_000;
 
 const CLAIM_SCRIPT = `
-local last = tonumber(redis.call('GET', KEYS[2]) or '0')
+local last = tonumber(redis.call('GET', KEYS[3]) or '0')
 if last == 0 then
   if redis.call('LLEN', KEYS[1]) == 0 then
-    redis.call('DEL', KEYS[2])
-    redis.call('SREM', KEYS[4], ARGV[5])
+    redis.call('DEL', KEYS[3])
+    redis.call('SREM', KEYS[5], ARGV[5])
   end
   return nil
 end
 if (tonumber(ARGV[1]) - last) < tonumber(ARGV[2]) then return nil end
-local lock = redis.call('SET', KEYS[3], ARGV[4], 'NX', 'PX', ARGV[3])
+local lock = redis.call('SET', KEYS[4], ARGV[4], 'NX', 'PX', ARGV[3])
 if not lock then return nil end
-local items = redis.call('LRANGE', KEYS[1], 0, -1)
+local items = redis.call('LRANGE', KEYS[2], 0, -1)
+local active = redis.call('LRANGE', KEYS[1], 0, -1)
+for _, item in ipairs(active) do
+  table.insert(items, item)
+end
 redis.call('DEL', KEYS[1])
 redis.call('DEL', KEYS[2])
-redis.call('SREM', KEYS[4], ARGV[5])
+redis.call('DEL', KEYS[3])
+redis.call('SREM', KEYS[5], ARGV[5])
 return items
+`;
+
+const RETAIN_PENDING_SCRIPT = `
+for i = 2, #ARGV do
+  redis.call('RPUSH', KEYS[1], ARGV[i])
+end
+if redis.call('LLEN', KEYS[2]) > 0 then
+  redis.call('SADD', KEYS[3], ARGV[1])
+else
+  redis.call('SREM', KEYS[3], ARGV[1])
+  redis.call('DEL', KEYS[4])
+end
+return 1
 `;
 
 function messagesKey(groupId: string): string {
   return `ratlos:group:${groupId}:messages`;
+}
+
+function pendingKey(groupId: string): string {
+  return `ratlos:group:${groupId}:pending`;
 }
 
 function activityKey(groupId: string): string {
@@ -47,6 +69,7 @@ export interface MessageBuffer {
   claimIdleGroup(groupId: string, inactivityMs: number, now?: number): Promise<string[] | null>;
   releaseLock(groupId: string): Promise<void>;
   restoreMessages(groupId: string, payloads: string[]): Promise<void>;
+  retainPendingMessages(groupId: string, payloads: string[]): Promise<void>;
 }
 
 export class RedisMessageBuffer implements MessageBuffer {
@@ -93,8 +116,9 @@ export class RedisMessageBuffer implements MessageBuffer {
   ): Promise<string[] | null> {
     const result = (await this.redis.eval(
       CLAIM_SCRIPT,
-      4,
+      5,
       messagesKey(groupId),
+      pendingKey(groupId),
       activityKey(groupId),
       lockKey(groupId),
       GROUPS_KEY,
@@ -117,8 +141,8 @@ export class RedisMessageBuffer implements MessageBuffer {
     if (payloads.length === 0) return;
     const groupKey = messagesKey(groupId);
     const transaction = this.redis.multi();
-    for (const payload of payloads) {
-      transaction.rpush(groupKey, payload);
+    for (let index = payloads.length - 1; index >= 0; index -= 1) {
+      transaction.lpush(groupKey, payloads[index]!);
     }
     transaction.set(activityKey(groupId), String(this.now()));
     transaction.sadd(GROUPS_KEY, groupId);
@@ -128,5 +152,19 @@ export class RedisMessageBuffer implements MessageBuffer {
     for (const [error] of results) {
       if (error) throw error;
     }
+  }
+
+  async retainPendingMessages(groupId: string, payloads: string[]): Promise<void> {
+    if (payloads.length === 0) return;
+    await this.redis.eval(
+      RETAIN_PENDING_SCRIPT,
+      4,
+      pendingKey(groupId),
+      messagesKey(groupId),
+      GROUPS_KEY,
+      activityKey(groupId),
+      groupId,
+      ...payloads,
+    );
   }
 }

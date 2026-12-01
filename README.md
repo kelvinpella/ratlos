@@ -7,9 +7,9 @@ It is a bridge: supplier content stays in the supplier's own words. Ratlos adds 
 ## How it works
 
 1. **Ingest** — the linked WhatsApp account listens for messages. Non-group messages, groups outside `SUPPLIER_GROUPS`, own messages, stickers and polls are skipped with a log line. Accepted messages are deduplicated by WhatsApp message id. If WhatsApp supplies a privacy-preserving `@lid` author ID, Ratlos uses WhatsApp's LID-to-phone lookup rather than treating the LID digits as a phone number. Media is downloaded to `DATA_DIR/media` for temporary staging.
-2. **Buffer** — each accepted message is appended to a per-group list in Redis, together with its sender, text, media reference and timestamp.
-3. **Aggregate** — every `AGGREGATOR_INTERVAL_MS` the aggregator checks each group's own last-activity time. An idle group is claimed atomically; its Redis message list is removed and the messages become one **Batch**. A new message in another group does not reset this group's inactivity window.
-4. **Publish** — each Batch is a BullMQ job. The worker sends media items sequentially, then the Shop Block:
+2. **Buffer** — each accepted message is appended to that group's Redis list, with its sender, text, media reference and WhatsApp timestamp.
+3. **Aggregate** — every `AGGREGATOR_INTERVAL_MS` the aggregator checks each group's own last-activity time. After a group has been idle for `INACTIVITY_MS`, its messages are ordered by WhatsApp timestamp and split at every message whose text contains a price recognized by Ratlos. Each split forms a **Product Chunk** ending with that price-bearing message. Every completed chunk becomes a separate Post; a new message in another group does not reset this group's inactivity window.
+4. **Publish** — each Product Chunk is a BullMQ job. The worker sends its media items sequentially, then one Shop Block made from the chunk's concatenated text:
 
 ```
 *🏪 Shop's name:*
@@ -26,7 +26,9 @@ TSh 45,000 USD 12
 +255754123456
 ```
 
-Missing message, prices or phone render as `-`. A media-only Batch still gets a Shop Block so every Post is attributed. WhatsApp channel media is sent as individual messages, not as a multi-image album.
+Missing message, prices or phone render as `-`. The Shop Block shows the last available sender phone in that Product Chunk. A price-bearing text message without preceding content becomes a text-only Post; consecutive price-bearing messages each produce their own Post.
+
+Messages after the final price marker stay pending across inactivity windows and join a later Product Chunk; Ratlos does not publish an unpriced tail by itself. Pending media files are still subject to the `MEDIA_TTL_MS` sweep, however: with its 24-hour default, a later Post may include the text but omit media whose staged file has already been swept.
 
 After a Post succeeds, Ratlos deletes its staged media files and clears the message payload from the completed BullMQ job. Media for a failed or retrying job stays staged until it succeeds or is removed by the `MEDIA_TTL_MS` sweep.
 
@@ -92,7 +94,7 @@ You can add a temporary `console.log(await client.getChannels())` in `src/whatsa
 | `LOG_LEVEL` | `info` | pino level |
 | `PUPPETEER_EXECUTABLE_PATH` | — | Chrome/Chromium path when not using the bundled browser |
 
-Because the tick runs once a minute and a batch is only flushed after a full idle window, a Post appears roughly 1–2 minutes after the supplier stops posting.
+Because the tick runs once a minute and a completed chunk is only flushed after a full idle window, its Post appears roughly 1–2 minutes after the supplier stops posting. An unpriced tail waits until a later price marker arrives.
 
 ### Price extraction
 
@@ -123,12 +125,13 @@ The compose stack runs Redis and the app, with named volumes for the session/med
 
 - Duplicate events are ignored by WhatsApp message id.
 - The deduplication marker contains only the message ID and expires after 24 hours.
-- A group is claimed with a Redis lock, so two aggregator instances cannot claim the same Batch. Batch job ids are content-derived; completion flags prevent retries from replaying a stage already marked complete.
+- A group is claimed with a Redis lock, so two aggregator instances cannot claim the same messages. Each Product Chunk gets a content-derived job ID; completion flags prevent retries from replaying a stage already marked complete.
 - Each successfully acknowledged media item is checkpointed, so retries skip earlier items in a partially sent Post. If WhatsApp accepts an item but the client loses its response during a frame detach, delivery of that particular item is uncertain and it may be repeated.
-- The raw per-group message list and activity metadata are removed when claimed. If enqueueing fails, messages are restored so they can be retried.
+- The active per-group list and activity metadata are removed when claimed. Unpriced tails are held separately until another message arrives. If enqueueing a chunk fails, that and subsequent messages are restored so they can be retried.
 - Jobs retry three times with exponential backoff. After successful publishing, message contents are cleared from the completed job; its ID is retained for up to seven days (capped at 1,000 completed jobs) to prevent duplicate enqueueing.
 - Failed jobs stay in BullMQ's failed set, including their job payload, for inspection. Their staged media files are retained until publishing succeeds or the age-based media sweep removes them.
-- A process crash in the few milliseconds between claiming a group and enqueueing its job can still drop that Batch; it does not corrupt any other group's buffer.
+- A process crash after claiming messages but before they are safely queued or retained can still drop them; it does not corrupt any other group's buffer.
+- The media sweep does not check Redis references. It may delete a file for an unpriced tail after `MEDIA_TTL_MS` (24 hours by default); if its price marker arrives later, the text can still post but that media cannot.
 
 ## Tests
 
@@ -137,7 +140,7 @@ npm run typecheck
 npm test
 ```
 
-The tests cover price extraction, Shop Block formatting, real-Redis group isolation and cleanup, message filtering, and publisher media/text staging. Redis integration tests start a disposable local `redis-server`; they skip if it is unavailable.
+The tests cover price extraction, Shop Block formatting, real-Redis price-delimited chunking and tail retention, group isolation, message filtering, and publisher media/text staging. Redis integration tests start a disposable local `redis-server`; they skip if it is unavailable.
 
 ## Caveats
 

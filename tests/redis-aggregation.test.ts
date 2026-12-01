@@ -11,7 +11,13 @@ import { RedisMessageBuffer } from '../src/redis/message-buffer';
 const logger = pino({ level: 'silent' });
 const hasRedisServer = spawnSync('redis-server', ['--version'], { stdio: 'ignore' }).status === 0;
 
-function message(id: string, groupId: string, timestamp: number): StoredMessage {
+function message(
+  id: string,
+  groupId: string,
+  timestamp: number,
+  text: string = id,
+  media: StoredMessage['media'] = null,
+): StoredMessage {
   return {
     id,
     groupId,
@@ -20,8 +26,8 @@ function message(id: string, groupId: string, timestamp: number): StoredMessage 
     senderId: '255754123456@c.us',
     senderPhone: '+255754123456',
     type: 'chat',
-    text: id,
-    media: null,
+    text,
+    media,
   };
 }
 
@@ -123,11 +129,11 @@ describe(
         },
       };
 
-      await buffer.addMessage(message('a1', groupA, now));
+      await buffer.addMessage(message('a1', groupA, now, 'New shoes'));
       now = 11_000;
-      await buffer.addMessage(message('a2', groupA, now));
+      await buffer.addMessage(message('a2', groupA, now, 'TSh 20,000'));
       now = 40_000;
-      await buffer.addMessage(message('b1', groupB, now));
+      await buffer.addMessage(message('b1', groupB, now, 'New bags'));
 
       now = 70_999;
       assert.equal(
@@ -150,7 +156,7 @@ describe(
       assert.deepEqual(await buffer.pendingGroups(), [groupB]);
 
       now = 80_000;
-      await buffer.addMessage(message('b2', groupB, now));
+      await buffer.addMessage(message('b2', groupB, now, 'Price: 12,000'));
       now = 139_999;
       assert.equal(
         await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
@@ -190,7 +196,7 @@ describe(
         },
       };
 
-      await buffer.addMessage(message('retry-me', groupId, now));
+      await buffer.addMessage(message('retry-me', groupId, now, 'TSh 25,000'));
       now = 61_000;
       assert.equal(
         await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
@@ -218,6 +224,201 @@ describe(
         0,
       );
       assert.equal(batches.length, 1);
+    });
+
+    it('holds an unpriced tail across idle windows until a price marker arrives', async () => {
+      const groupId = '1206@g.us';
+      const batches: PostBatch[] = [];
+      const queue: PostQueue = {
+        async enqueue(batch) {
+          batches.push(batch);
+          return true;
+        },
+      };
+
+      await buffer.addMessage(
+        message('photo', groupId, now, '', {
+          path: 'media/photo.jpg',
+          mimetype: 'image/jpeg',
+          filename: null,
+          kind: 'image',
+        }),
+      );
+      now = 10_000;
+      await buffer.addMessage(message('description', groupId, now, 'Blue cotton shirts'));
+      now = 70_000;
+      assert.equal(
+        await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
+        0,
+      );
+      assert.equal(batches.length, 0);
+      assert.deepEqual(await buffer.pendingGroups(), []);
+      assert.equal(await redis.llen(`ratlos:group:${groupId}:pending`), 2);
+
+      now = 80_000;
+      await buffer.addMessage(message('price', groupId, now, 'TSh 45,000'));
+      now = 90_000;
+      await buffer.addMessage(message('delayed-description', groupId, 70_000, 'Extra sizes'));
+      now = 149_999;
+      assert.equal(
+        await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
+        0,
+      );
+      now = 150_000;
+      assert.equal(
+        await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
+        1,
+      );
+      assert.deepEqual(
+        batches[0]!.messages.map(({ id }) => id),
+        ['photo', 'description', 'delayed-description', 'price'],
+      );
+      assert.equal(batches[0]!.messages[0]!.media?.path, 'media/photo.jpg');
+      assert.equal(await redis.llen(`ratlos:group:${groupId}:pending`), 0);
+    });
+
+    it('queues one timestamp-ordered Post for every price marker and leaves the tail pending', async () => {
+      const groupId = '1207@g.us';
+      const batches: PostBatch[] = [];
+      const queue: PostQueue = {
+        async enqueue(batch) {
+          batches.push(batch);
+          return true;
+        },
+      };
+
+      await buffer.addMessage(message('photo-1', groupId, now, '', {
+        path: 'media/1.jpg',
+        mimetype: 'image/jpeg',
+        filename: null,
+        kind: 'image',
+      }));
+      now += 1_000;
+      await buffer.addMessage(message('description-1', groupId, now, 'Blue shirt'));
+      now += 1_000;
+      await buffer.addMessage(message('price-1', groupId, now, 'TSh 45,000'));
+      await buffer.addMessage(message('late-description', groupId, now - 500, 'Cotton fabric'));
+      now += 1_000;
+      await buffer.addMessage(message('price-only', groupId, now, 'USD 12'));
+      now += 1_000;
+      await buffer.addMessage(
+        message('caption-price', groupId, now, 'USD 18', {
+          path: 'media/caption.jpg',
+          mimetype: 'image/jpeg',
+          filename: null,
+          kind: 'image',
+        }),
+      );
+      now += 1_000;
+      await buffer.addMessage(message('unpriced-tail', groupId, now, 'More sizes available'));
+
+      now += 60_000;
+      assert.equal(
+        await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
+        3,
+      );
+      assert.deepEqual(
+        batches.map((batch) => batch.messages.map(({ id }) => id)),
+        [
+          ['photo-1', 'description-1', 'late-description', 'price-1'],
+          ['price-only'],
+          ['caption-price'],
+        ],
+      );
+      assert.equal(await redis.llen(`ratlos:group:${groupId}:pending`), 1);
+      assert.deepEqual(await buffer.pendingGroups(), []);
+    });
+
+    it('restores not-yet-enqueued price chunks after a later enqueue fails', async () => {
+      const groupId = '1208@g.us';
+      const batches: PostBatch[] = [];
+      let attempts = 0;
+      const queue: PostQueue = {
+        async enqueue(batch) {
+          attempts += 1;
+          if (attempts === 2) throw new Error('temporary queue failure');
+          batches.push(batch);
+          return true;
+        },
+      };
+
+      await buffer.addMessage(message('price-1', groupId, now, 'TSh 10,000'));
+      now += 1_000;
+      await buffer.addMessage(message('price-2', groupId, now, 'TSh 20,000'));
+      now += 60_000;
+
+      assert.equal(
+        await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
+        1,
+      );
+      assert.deepEqual(batches.map(({ messages }) => messages.map(({ id }) => id)), [['price-1']]);
+      assert.deepEqual(
+        (await redis.lrange(`ratlos:group:${groupId}:messages`, 0, -1)).map(
+          (payload) => (JSON.parse(payload) as StoredMessage).id,
+        ),
+        ['price-2'],
+      );
+
+      now += 60_000;
+      assert.equal(
+        await runAggregationTick({
+          buffer,
+          queue: {
+            async enqueue(batch) {
+              batches.push(batch);
+              return true;
+            },
+          },
+          inactivityMs: 60_000,
+          logger,
+          now: () => now,
+        }),
+        1,
+      );
+      assert.deepEqual(
+        batches.map(({ messages }) => messages.map(({ id }) => id)),
+        [['price-1'], ['price-2']],
+      );
+    });
+
+    it('puts messages delivered after a published marker into the next chunk', async () => {
+      const groupId = '1209@g.us';
+      const batches: PostBatch[] = [];
+      const queue: PostQueue = {
+        async enqueue(batch) {
+          batches.push(batch);
+          return true;
+        },
+      };
+
+      await buffer.addMessage(message('first-price', groupId, now, 'TSh 10,000'));
+      now += 60_000;
+      assert.equal(
+        await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
+        1,
+      );
+      assert.deepEqual(batches.map(({ messages }) => messages.map(({ id }) => id)), [
+        ['first-price'],
+      ]);
+
+      now += 1_000;
+      await buffer.addMessage(message('late-description', groupId, 500, 'Cotton shirts'));
+      now += 1_000;
+      await buffer.addMessage(message('next-price', groupId, now, 'TSh 20,000'));
+      now += 59_999;
+      assert.equal(
+        await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
+        0,
+      );
+      now += 1;
+      assert.equal(
+        await runAggregationTick({ buffer, queue, inactivityMs: 60_000, logger, now: () => now }),
+        1,
+      );
+      assert.deepEqual(
+        batches.map(({ messages }) => messages.map(({ id }) => id)),
+        [['first-price'], ['late-description', 'next-price']],
+      );
     });
   },
 );

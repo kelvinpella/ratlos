@@ -25,6 +25,7 @@ function message(id: string, timestamp: number, text: string): StoredMessage {
 class FakeBuffer implements MessageBuffer {
   released = new Set<string>();
   restored: { groupId: string; payloads: string[] }[] = [];
+  retained: { groupId: string; payloads: string[] }[] = [];
 
   constructor(
     private readonly groups: string[],
@@ -46,12 +47,19 @@ class FakeBuffer implements MessageBuffer {
   async restoreMessages(groupId: string, payloads: string[]): Promise<void> {
     this.restored.push({ groupId, payloads });
   }
+
+  async retainPendingMessages(groupId: string, payloads: string[]): Promise<void> {
+    this.retained.push({ groupId, payloads });
+  }
 }
 
 describe('runAggregationTick', () => {
   it('only enqueues groups that were idle, with messages in timestamp order', async () => {
     const buffer = new FakeBuffer(['idle@g.us', 'active@g.us'], {
-      'idle@g.us': [JSON.stringify(message('b', 2, 'second')), JSON.stringify(message('a', 1, 'first'))],
+      'idle@g.us': [
+        JSON.stringify(message('b', 2, 'TSh 20,000')),
+        JSON.stringify(message('a', 1, 'New shoes')),
+      ],
       'active@g.us': null,
     });
     const batches: PostBatch[] = [];
@@ -76,7 +84,7 @@ describe('runAggregationTick', () => {
   });
 
   it('restores messages when enqueueing fails', async () => {
-    const payloads = [JSON.stringify(message('a', 1, 'first'))];
+    const payloads = [JSON.stringify(message('a', 1, 'TSh 25,000'))];
     const buffer = new FakeBuffer(['idle@g.us'], { 'idle@g.us': payloads });
     const queue: PostQueue = {
       async enqueue() {
@@ -93,7 +101,7 @@ describe('runAggregationTick', () => {
 
   it('drops corrupt buffer entries instead of failing the batch', async () => {
     const buffer = new FakeBuffer(['idle@g.us'], {
-      'idle@g.us': ['not-json', JSON.stringify(message('a', 1, 'first'))],
+      'idle@g.us': ['not-json', JSON.stringify(message('a', 1, 'TSh 25,000'))],
     });
     const batches: PostBatch[] = [];
     const queue: PostQueue = {

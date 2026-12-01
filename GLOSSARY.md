@@ -13,15 +13,23 @@ A WhatsApp group that Ratlos monitors. Its group name is the Shop's name.
 _Avoid_: Supplier channel, source chat
 
 **Aggregation Window**:
-The rolling period of inactivity after the newest message in a Supplier Group. Messages that arrive inside the window belong to the same Batch.
+The rolling period of inactivity after the newest message in a Supplier Group. When it elapses, Ratlos checks accumulated messages for completed Product Chunks; it does not itself define product boundaries.
 _Avoid_: Debounce, cooldown
 
 **Batch**:
-Everything one Supplier Group sends within a single Aggregation Window, published as one Post.
+Messages considered together at an aggregation checkpoint, which may contain multiple Product Chunks and an unpriced tail.
 _Avoid_: Bundle, package, collection
 
+**Price Marker**:
+A Supplier Group message whose text contains a recognized price and marks the end of a Product Chunk.
+_Avoid_: Price boundary, price trigger
+
+**Product Chunk**:
+A sequence of messages from one Supplier Group ending with a Price Marker. Its media, descriptions and price belong together as one channel Post.
+_Avoid_: Product batch, listing bundle
+
 **Post**:
-One channel publication for one Batch: the Shop's media first, then the Shop Block.
+One channel publication for one Product Chunk: the Shop's media first, then the Shop Block.
 _Avoid_: Listing, item
 
 **Shop Block**:
@@ -29,7 +37,7 @@ The final text message of a Post, carrying the Shop's name, message, Price Listi
 _Avoid_: Footer, caption block
 
 **Price Listing**:
-The prices extracted from a Batch's text, kept in the currency the Shop wrote them in, with no conversion.
+The prices extracted from a Product Chunk's text, kept in the currency the Shop wrote them in, with no conversion.
 _Avoid_: Quote, pricing table
 
 **Channel**:
