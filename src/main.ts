@@ -2,7 +2,7 @@ import Redis from 'ioredis';
 import type { Worker } from 'bullmq';
 import type { Logger } from 'pino';
 import { loadConfig, ConfigError } from './config';
-import { createLogger } from './logger';
+import { createLogger, logError } from './logger';
 import { startAggregationLoop, type AggregationLoop } from './aggregator/loop';
 import { ingestMessage, type IncomingMessage } from './ingest/message-handler';
 import { MediaStore } from './media/media-store';
@@ -93,7 +93,7 @@ async function main(): Promise<void> {
     });
 
     client.initialize().catch((error: unknown) => {
-      logger.error({ error }, 'WhatsApp client failed to initialize');
+      logError(logger, error, 'WhatsApp client failed to initialize');
       void shutdown('initialize-failed');
     });
   }

@@ -10,3 +10,8 @@ export function createLogger(level: string): Logger {
     timestamp: pino.stdTimeFunctions.isoTime,
   });
 }
+
+export function logError(logger: Logger, error: unknown, message: string): void {
+  const err = error instanceof Error ? error : new Error(String(error), { cause: error });
+  logger.error({ err }, message);
+}

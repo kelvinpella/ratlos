@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startSupervisedApp, type SupervisedApp } from './dev-supervisor';
 import { stopProcessTree } from '../src/runtime/process-tree';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,7 +76,7 @@ function waitForRedis(url: string, attempts = 40): Promise<boolean> {
 
 async function main(): Promise<void> {
   let redisProcess: ChildProcess | undefined;
-  let app: ChildProcess | undefined;
+  let app: SupervisedApp | undefined;
   let stopping = false;
 
   const stop = (code: number): void => {
@@ -84,16 +85,11 @@ async function main(): Promise<void> {
     void (async () => {
       const stopChild = async (
         label: string,
-        child: ChildProcess | undefined,
+        stopAction: (() => Promise<void>) | undefined,
       ): Promise<boolean> => {
-        if (!child?.pid) return true;
+        if (!stopAction) return true;
         try {
-          await stopProcessTree(
-            child.pid,
-            label === 'app'
-              ? { gracePeriodMs: 15_000 }
-              : { gracePeriodMs: 3_000, killWaitMs: 1_000 },
-          );
+          await stopAction();
           return true;
         } catch (error) {
           console.error(`[dev] failed to stop ${label}:`, error);
@@ -102,8 +98,17 @@ async function main(): Promise<void> {
       };
 
       const stopped = await Promise.all([
-        stopChild('app', app),
-        stopChild('redis', redisProcess),
+        stopChild('app', app ? () => app!.stop() : undefined),
+        stopChild(
+          'redis',
+          redisProcess?.pid
+            ? () =>
+                stopProcessTree(redisProcess!.pid!, {
+                  gracePeriodMs: 3_000,
+                  killWaitMs: 1_000,
+                })
+            : undefined,
+        ),
       ]);
       process.exit(stopped.every(Boolean) ? code : 1);
     })();
@@ -153,19 +158,31 @@ async function main(): Promise<void> {
     console.log('[dev] Redis ready');
   }
 
-  console.log('[dev] starting the app in watch mode (Ctrl+C stops everything)');
-  app = spawn(process.execPath, ['--watch', '--import', 'tsx', 'src/main.ts'], {
-    cwd: projectRoot,
-    detached: process.platform !== 'win32',
-    stdio: 'inherit',
-    env: { ...process.env, ROLE: process.env.ROLE ?? 'all' },
-  });
+  if (stopping) return;
 
-  app.on('exit', (code) => {
-    console.log(`[dev] app exited (${code ?? 'signal'}), stopping`);
-    stop(code ?? 0);
-  });
+  console.log('[dev] starting the app with source watching (Ctrl+C stops everything)');
+  try {
+    app = startSupervisedApp({
+      command: process.execPath,
+      args: ['--import', 'tsx', 'src/main.ts'],
+      cwd: projectRoot,
+      watchPath: resolve(projectRoot, 'src'),
+      stdio: 'inherit',
+      env: { ...process.env, ROLE: process.env.ROLE ?? 'all' },
+      onError: (error) => console.error('[dev] app supervisor error:', error),
+      onExit: (code) => {
+        console.log(`[dev] app exited (${code}), stopping`);
+        stop(code);
+      },
+    });
+  } catch (error) {
+    console.error('[dev] could not watch the source directory:', error);
+    stop(1);
+  }
 
+  if (!app) {
+    return;
+  }
 }
 
 void main();
