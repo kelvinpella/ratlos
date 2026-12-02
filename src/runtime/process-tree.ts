@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { isProcessAlive } from './process-info';
 
 export interface StopProcessTreeOptions {
   gracePeriodMs?: number;
@@ -92,16 +93,6 @@ async function waitForExit(
 function isProcessGroupAlive(pid: number): boolean {
   try {
     process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    if (isMissingProcess(error)) return false;
-    throw error;
-  }
-}
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
     return true;
   } catch (error) {
     if (isMissingProcess(error)) return false;

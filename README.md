@@ -60,7 +60,7 @@ Scan the QR code printed in the terminal with the account that should post. The 
 npm run dev
 ```
 
-One command runs everything in the foreground: it starts a local `redis-server` if nothing answers on `REDIS_URL`, then runs the app (`ROLE=all`, so WhatsApp ingest + aggregator + publisher) with Node's watch mode. Editing a file in `src/` restarts the app; Ctrl+C kills both the app and the Redis it started. If Redis was already running, `npm run dev` leaves it alone.
+One command runs everything in the foreground: it starts a local `redis-server` if nothing answers on `REDIS_URL`, then runs the app (`ROLE=all`, so WhatsApp ingest + aggregator + publisher) with Node's watch mode. Editing a file in `src/` restarts the app; Ctrl+C kills both the app and the Redis it started. If Redis was already running, `npm run dev` leaves it alone. A previous dev instance left behind by a crash is stopped before the new one starts, and a stale browser session lock is reclaimed. `npm start` refuses to run a second bridge against the same `SESSION_DIR`.
 
 If you manage Redis yourself, `npm run dev:app` runs just the watcher. `npm run dev` respects an explicit `ROLE`, so `ROLE=aggregator npm run dev` starts only the aggregator.
 
