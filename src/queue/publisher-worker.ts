@@ -2,6 +2,7 @@ import { Worker } from 'bullmq';
 import type { Logger } from 'pino';
 import type { ChannelSender, PublishJobData } from '../domain/types';
 import type { DefaultCurrency } from '../config';
+import type { RateProvider } from '../currency/rate-provider';
 import type { MediaStore } from '../media/media-store';
 import type { RedisConnectionOptions } from '../redis/connection';
 import { createPostProcessor, type PostProcessorDeps } from '../publishing/post-processor';
@@ -12,6 +13,7 @@ export interface PublisherWorkerOptions {
   sender: ChannelSender;
   mediaStore: Pick<MediaStore, 'read' | 'remove'>;
   logger: Logger;
+  rateProvider: Pick<RateProvider, 'getRates'>;
   defaultCurrency: DefaultCurrency;
   albumChunkSize: number;
   mediaToTextDelayMs: number;
@@ -24,6 +26,7 @@ export function startPublisherWorker(options: PublisherWorkerOptions): Worker<Pu
     sender: options.sender,
     mediaStore: options.mediaStore,
     logger: options.logger,
+    rateProvider: options.rateProvider,
     defaultCurrency: options.defaultCurrency,
     albumChunkSize: options.albumChunkSize,
     mediaToTextDelayMs: options.mediaToTextDelayMs,

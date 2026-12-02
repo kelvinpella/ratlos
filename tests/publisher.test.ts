@@ -15,6 +15,7 @@ import type {
 } from '../src/domain/types';
 
 const logger = pino({ level: 'silent' });
+const noRates = { async getRates() { return null; } };
 
 function message(overrides: Partial<StoredMessage>): StoredMessage {
   return {
@@ -43,6 +44,7 @@ function job(data: PublishJobData): Job<PublishJobData> {
 
 function recorder() {
   const calls: string[] = [];
+  const texts: string[] = [];
   const sender: ChannelSender = {
     async sendMediaItems(items) {
       calls.push(`media:${items.length}`);
@@ -51,10 +53,11 @@ function recorder() {
       calls.push(`file:${kind}`);
     },
     async sendText(text) {
+      texts.push(text);
       calls.push(`text:${text.split('\n')[0]}`);
     },
   };
-  return { calls, sender };
+  return { calls, sender, texts };
 }
 
 const mediaStore = {
@@ -65,12 +68,77 @@ const mediaStore = {
 };
 
 describe('createPostProcessor', () => {
+  it('uses the rate provider when formatting the published Shop Block', async () => {
+    const { sender, texts } = recorder();
+    const processor = createPostProcessor({
+      sender,
+      mediaStore,
+      logger,
+      rateProvider: {
+        async getRates() {
+          return { tzsPerUsd: 2_700, zmwPerUsd: 21, mwkPerUsd: 4_000 };
+        },
+      },
+      defaultCurrency: 'TSh',
+      albumChunkSize: 10,
+      mediaToTextDelayMs: 0,
+      postPaceMs: 0,
+      sleep: async () => {},
+    });
+
+    await processor(
+      job({
+        batchId: 'rates-1',
+        groupId: '1203@g.us',
+        groupName: 'Shop',
+        channelId: '999@newsletter',
+        createdAt: 1,
+        messages: [message({ text: 'TSh 27,000' })],
+      }),
+    );
+
+    assert.match(
+      texts[0] ?? '',
+      /🇹🇿 TSh 27,000 🇺🇸 USD 10 🇿🇲 ZMW 210 🇲🇼 MWK 40,000/,
+    );
+  });
+
+  it('publishes the seller price without conversions when no rates are available', async () => {
+    const { sender, texts } = recorder();
+    const processor = createPostProcessor({
+      sender,
+      mediaStore,
+      logger,
+      rateProvider: noRates,
+      defaultCurrency: 'TSh',
+      albumChunkSize: 10,
+      mediaToTextDelayMs: 0,
+      postPaceMs: 0,
+      sleep: async () => {},
+    });
+
+    await processor(
+      job({
+        batchId: 'rates-2',
+        groupId: '1203@g.us',
+        groupName: 'Shop',
+        channelId: '999@newsletter',
+        createdAt: 1,
+        messages: [message({ text: 'TSh 27,000' })],
+      }),
+    );
+
+    assert.match(texts[0] ?? '', /🇹🇿 TSh 27,000/);
+    assert.doesNotMatch(texts[0] ?? '', /🇺🇸 USD|🇿🇲 ZMW|🇲🇼 MWK/);
+  });
+
   it('sends album images before other files and the formatted text block', async () => {
     const { calls, sender } = recorder();
     const processor = createPostProcessor({
       sender,
       mediaStore,
       logger,
+      rateProvider: noRates,
       defaultCurrency: 'TSh',
       albumChunkSize: 10,
       mediaToTextDelayMs: 0,
@@ -121,6 +189,7 @@ describe('createPostProcessor', () => {
       sender,
       mediaStore,
       logger,
+      rateProvider: noRates,
       defaultCurrency: 'TSh',
       albumChunkSize: 10,
       mediaToTextDelayMs: 0,
@@ -159,6 +228,7 @@ describe('createPostProcessor', () => {
         async remove() {},
       },
       logger,
+      rateProvider: noRates,
       defaultCurrency: 'TSh',
       albumChunkSize: 10,
       mediaToTextDelayMs: 0,
@@ -191,6 +261,7 @@ describe('createPostProcessor', () => {
       sender,
       mediaStore,
       logger,
+      rateProvider: noRates,
       defaultCurrency: 'TSh',
       albumChunkSize: 10,
       mediaToTextDelayMs: 0,
@@ -236,6 +307,7 @@ describe('createPostProcessor', () => {
       sender,
       mediaStore: store,
       logger,
+      rateProvider: noRates,
       defaultCurrency: 'TSh',
       albumChunkSize: 10,
       mediaToTextDelayMs: 0,
@@ -269,6 +341,7 @@ describe('createPostProcessor', () => {
       },
       mediaStore: store,
       logger,
+      rateProvider: noRates,
       defaultCurrency: 'TSh',
       albumChunkSize: 10,
       mediaToTextDelayMs: 0,
@@ -312,6 +385,7 @@ describe('createPostProcessor', () => {
       sender,
       mediaStore,
       logger,
+      rateProvider: noRates,
       defaultCurrency: 'TSh',
       albumChunkSize: 10,
       mediaToTextDelayMs: 0,

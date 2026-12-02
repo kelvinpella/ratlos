@@ -1,6 +1,7 @@
 import type { Job } from 'bullmq';
 import type { Logger } from 'pino';
 import type { DefaultCurrency } from '../config';
+import type { RateProvider } from '../currency/rate-provider';
 import type {
   ChannelSender,
   MediaPayload,
@@ -14,6 +15,7 @@ export interface PostProcessorDeps {
   sender: ChannelSender;
   mediaStore: Pick<MediaStore, 'read' | 'remove'>;
   logger: Logger;
+  rateProvider: Pick<RateProvider, 'getRates'>;
   defaultCurrency: DefaultCurrency;
   albumChunkSize: number;
   mediaToTextDelayMs: number;
@@ -135,7 +137,8 @@ export function createPostProcessor(deps: PostProcessorDeps) {
     }
 
     if (!data.textDone) {
-      const text = formatPost(data, deps.defaultCurrency);
+      const rates = await deps.rateProvider.getRates();
+      const text = formatPost(data, deps.defaultCurrency, rates ?? undefined);
       await deps.sender.sendText(text);
       await job.updateData({ ...job.data, textDone: true });
     }

@@ -1,6 +1,14 @@
 import type { DefaultCurrency } from '../config';
+import type { ExchangeRates } from './types';
 
-type PriceCurrency = 'TSh' | 'USD' | 'Kwacha';
+export type PriceCurrency = 'TSh' | 'USD' | 'ZMW' | 'MWK';
+
+export interface PriceAmount {
+  index: number;
+  currency: PriceCurrency;
+  start: number;
+  end?: number;
+}
 
 type Pattern = {
   currency: PriceCurrency;
@@ -17,10 +25,11 @@ const RANGE = String.raw`${AMOUNT}(?:\s*(?:-|–|—|to)\s*${AMOUNT})?`;
 
 const SHILLING = String.raw`(?:t\s?sh|tsh|tzs|\bshs?\b|\bshilingi\b)`;
 const DOLLAR = String.raw`(?:usd|us\$|\$|dollars?)`;
-// A bare "K" only counts when it is not the tail of a word ("stock 5000").
-const KWACHA = String.raw`(?:kwacha|mwk|zmw|(?<![A-Za-z])k)`;
+const ZAMBIAN_KWACHA = String.raw`(?:kwacha|zmw|(?<![A-Za-z])k(?![A-Za-z]))`;
 
-function makePatterns(defaultCurrency: PriceCurrency): Pattern[] {
+function makePatterns(defaultCurrency: DefaultCurrency): Pattern[] {
+  const defaultPriceCurrency: PriceCurrency =
+    defaultCurrency === 'Kwacha' ? 'ZMW' : defaultCurrency;
   return [
     // "TSh 25,000", "Tsh: 25,000", "TZS 25000"
     { currency: 'TSh', regex: new RegExp(String.raw`${SHILLING}\s*[:=]?\s*${RANGE}`, 'gi') },
@@ -28,7 +37,7 @@ function makePatterns(defaultCurrency: PriceCurrency): Pattern[] {
     { currency: 'TSh', regex: new RegExp(String.raw`${RANGE}\s*(?:${SHILLING}|\/=)`, 'gi') },
     // "Bei: 25,000", "Price 25000" – anchored bare amounts are local currency
     {
-      currency: defaultCurrency,
+      currency: defaultPriceCurrency,
       regex: new RegExp(
         String.raw`(?:bei|price|cost)\s*(?:ya|ni|:|=)?\s*${RANGE}`,
         'gi',
@@ -37,48 +46,42 @@ function makePatterns(defaultCurrency: PriceCurrency): Pattern[] {
     // "USD 12", "$ 12.50", "12 USD"
     { currency: 'USD', regex: new RegExp(String.raw`${DOLLAR}\s*${RANGE}`, 'gi') },
     { currency: 'USD', regex: new RegExp(String.raw`${RANGE}\s*(?:${DOLLAR})`, 'gi') },
-    // "Kwacha 350", "MWK 350", "350 Kwacha", "K350"
-    { currency: 'Kwacha', regex: new RegExp(String.raw`${KWACHA}\s*[:=]?\s*${RANGE}`, 'gi') },
-    { currency: 'Kwacha', regex: new RegExp(String.raw`${RANGE}\s*(?:kwacha|mwk|zmw)`, 'gi') },
+    // Explicit MWK remains distinct from seller "Kwacha", which means ZMW.
+    { currency: 'MWK', regex: new RegExp(String.raw`mwk\s*[:=]?\s*${RANGE}`, 'gi') },
+    { currency: 'MWK', regex: new RegExp(String.raw`${RANGE}\s*mwk`, 'gi') },
+    // "Kwacha 350", "ZMW 350", "K350", and "350 K"
+    {
+      currency: 'ZMW',
+      regex: new RegExp(String.raw`${ZAMBIAN_KWACHA}\s*[:=]?\s*${RANGE}`, 'gi'),
+    },
+    {
+      currency: 'ZMW',
+      regex: new RegExp(String.raw`${RANGE}\s*${ZAMBIAN_KWACHA}`, 'gi'),
+    },
   ];
 }
-
-type Match = {
-  index: number;
-  currency: PriceCurrency;
-  start: number;
-  end?: number;
-};
 
 export function parseAmount(raw: string): number {
   return Number.parseFloat(raw.replace(/[,\s]/g, ''));
 }
 
-function money(value: number, currency: PriceCurrency): string {
-  const formatter = new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: currency === 'USD' ? 2 : 0,
-  });
-  return formatter.format(value);
+function money(value: number): string {
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(value));
 }
 
-function render(match: Match): string {
-  const start = money(match.start, match.currency);
+function render(match: PriceAmount): string {
+  const start = money(match.start);
   if (match.end === undefined) return `${match.currency} ${start}`;
-  return `${match.currency} ${start} - ${money(match.end, match.currency)}`;
+  return `${match.currency} ${start} - ${money(match.end)}`;
 }
 
-/**
- * Extracts every price-like amount from a joined supplier message.
- * Currency-anchored prices are always trusted; bare numbers only count when
- * adjacent to "bei"/"price"/"/=". Currencies are never converted.
- */
-export function extractPrices(
+export function extractPriceAmounts(
   text: string,
   defaultCurrency: DefaultCurrency = 'TSh',
-): string[] {
+): PriceAmount[] {
   if (!text.trim()) return [];
 
-  const matches: Match[] = [];
+  const matches: PriceAmount[] = [];
   for (const { currency, regex } of makePatterns(defaultCurrency)) {
     regex.lastIndex = 0;
     for (const found of text.matchAll(regex)) {
@@ -98,12 +101,109 @@ export function extractPrices(
   matches.sort((a, b) => a.index - b.index);
 
   const seen = new Set<string>();
-  const prices: string[] = [];
+  const prices: PriceAmount[] = [];
   for (const match of matches) {
     const key = `${match.currency}:${match.start}:${match.end ?? ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    prices.push(render(match));
+    prices.push(match);
   }
   return prices;
+}
+
+/** Extracts seller price amounts in their stated currencies without conversion. */
+export function extractPrices(
+  text: string,
+  defaultCurrency: DefaultCurrency = 'TSh',
+): string[] {
+  return extractPriceAmounts(text, defaultCurrency).map(render);
+}
+
+function toUsd(value: number, currency: PriceCurrency, rates: ExchangeRates): number | undefined {
+  switch (currency) {
+    case 'TSh':
+      return rates.tzsPerUsd ? value / rates.tzsPerUsd : undefined;
+    case 'USD':
+      return value;
+    case 'ZMW':
+      return rates.zmwPerUsd ? value / rates.zmwPerUsd : undefined;
+    case 'MWK':
+      return rates.mwkPerUsd ? value / rates.mwkPerUsd : undefined;
+  }
+}
+
+function fromUsd(value: number, currency: PriceCurrency, rates: ExchangeRates): number | undefined {
+  switch (currency) {
+    case 'TSh':
+      return rates.tzsPerUsd ? value * rates.tzsPerUsd : undefined;
+    case 'USD':
+      return value;
+    case 'ZMW':
+      return rates.zmwPerUsd ? value * rates.zmwPerUsd : undefined;
+    case 'MWK':
+      return rates.mwkPerUsd ? value * rates.mwkPerUsd : undefined;
+  }
+}
+
+function convertValue(
+  value: number,
+  from: PriceCurrency,
+  to: PriceCurrency,
+  rates: ExchangeRates,
+): number | undefined {
+  const usd = toUsd(value, from, rates);
+  if (usd === undefined) return undefined;
+  return fromUsd(usd, to, rates);
+}
+
+function convertPrice(
+  price: PriceAmount,
+  currency: PriceCurrency,
+  rates: ExchangeRates,
+): PriceAmount | undefined {
+  const start = convertValue(price.start, price.currency, currency, rates);
+  if (start === undefined || !Number.isFinite(start)) return undefined;
+  const end =
+    price.end === undefined
+      ? undefined
+      : convertValue(price.end, price.currency, currency, rates);
+  if (price.end !== undefined && (end === undefined || !Number.isFinite(end))) return undefined;
+  return { ...price, currency, start, end };
+}
+
+const CURRENCY_FLAGS: Record<PriceCurrency, string> = {
+  TSh: '🇹🇿',
+  USD: '🇺🇸',
+  ZMW: '🇿🇲',
+  MWK: '🇲🇼',
+};
+
+/** Adds equivalents for currencies the seller did not provide. */
+export function formatPriceListing(
+  text: string,
+  defaultCurrency: DefaultCurrency = 'TSh',
+  rates?: ExchangeRates,
+): string[] {
+  const prices = extractPriceAmounts(text, defaultCurrency);
+  if (prices.length === 0) return [];
+
+  const suppliedCurrencies = new Set(prices.map((price) => price.currency));
+  const anchorCurrency = (['TSh', 'USD', 'ZMW', 'MWK'] as const).find((currency) =>
+    suppliedCurrencies.has(currency),
+  );
+  const listed = prices.map((price) => `${CURRENCY_FLAGS[price.currency]} ${render(price)}`);
+
+  if (!rates || !anchorCurrency) return listed;
+
+  const anchorPrices = prices.filter((price) => price.currency === anchorCurrency);
+  const equivalents: string[] = [];
+  for (const currency of ['TSh', 'USD', 'ZMW', 'MWK'] as const) {
+    if (suppliedCurrencies.has(currency)) continue;
+    for (const price of anchorPrices) {
+      const converted = convertPrice(price, currency, rates);
+      if (converted) equivalents.push(`${CURRENCY_FLAGS[currency]} ${render(converted)}`);
+    }
+  }
+
+  return [...listed, ...equivalents];
 }

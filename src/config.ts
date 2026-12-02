@@ -1,7 +1,7 @@
 import 'dotenv/config';
 
 export type Role = 'all' | 'bridge' | 'aggregator';
-export type DefaultCurrency = 'TSh' | 'USD' | 'Kwacha';
+export type DefaultCurrency = 'TSh' | 'USD' | 'Kwacha' | 'ZMW';
 
 export interface Config {
   role: Role;
@@ -17,6 +17,7 @@ export interface Config {
   postPaceMs: number;
   mediaTtlMs: number;
   defaultCurrency: DefaultCurrency;
+  streetRatezSupabaseAnonKey?: string;
   logLevel: string;
   puppeteerExecutablePath?: string;
 }
@@ -24,7 +25,7 @@ export interface Config {
 export class ConfigError extends Error {}
 
 const ROLES: readonly Role[] = ['all', 'bridge', 'aggregator'];
-const CURRENCIES: readonly DefaultCurrency[] = ['TSh', 'USD', 'Kwacha'];
+const CURRENCIES: readonly DefaultCurrency[] = ['TSh', 'USD', 'Kwacha', 'ZMW'];
 
 function readString(env: NodeJS.ProcessEnv, name: string): string | undefined {
   const value = env[name]?.trim();
@@ -94,6 +95,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     postPaceMs: readInt(env, 'POST_PACE_MS', 3_000),
     mediaTtlMs: readInt(env, 'MEDIA_TTL_MS', 24 * 60 * 60 * 1_000),
     defaultCurrency: currencyRaw as DefaultCurrency,
+    streetRatezSupabaseAnonKey: readString(env, 'STREETRATEZ_SUPABASE_ANON_KEY'),
     logLevel: readString(env, 'LOG_LEVEL') ?? 'info',
     puppeteerExecutablePath: readString(env, 'PUPPETEER_EXECUTABLE_PATH'),
   };

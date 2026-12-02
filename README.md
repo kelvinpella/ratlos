@@ -2,7 +2,7 @@
 
 Ratlos watches Kariakoo supplier groups on WhatsApp and republishes what they post to one WhatsApp channel. Resellers follow the channel instead of joining every supplier group.
 
-It is a bridge: supplier content stays in the supplier's own words. Ratlos adds attribution — shop, extracted prices, phone — and forwards the media.
+It is a bridge: supplier content stays in the supplier's own words. Ratlos adds the shop, extracted prices and available currency equivalents, and phone, then forwards the media.
 
 ## How it works
 
@@ -13,20 +13,21 @@ It is a bridge: supplier content stays in the supplier's own words. Ratlos adds 
 
 ```
 *🏪 Shop's name:*
-Kariakoo Shoes
+  Kariakoo Shoes
 
 *📝 Shop's message:*
-New arrivals available
-Sizes 38–44
+  New arrivals available
+  Sizes 38–44
 
 *💰 Shop's Price:*
-TSh 45,000 USD 12
+  🇹🇿 TSh 45,000 🇺🇸 USD 18 🇿🇲 ZMW 360 🇲🇼 MWK 72,000
+  _(mwk uses black market rate; rates refreshed daily when available)_
 
 *📞 Shop's Phone:*
-+255754123456
+  +255754123456
 ```
 
-Missing message, prices or phone render as `-`. The Shop Block shows the last available sender phone in that Product Chunk. A price-bearing text message without preceding content becomes a text-only Post; consecutive price-bearing messages each produce their own Post.
+Field values are indented by two spaces; missing message, prices or phone render as `-`. The Shop Block shows the last available sender phone in that Product Chunk. A price-bearing text message without preceding content becomes a text-only Post; consecutive price-bearing messages each produce their own Post.
 
 Messages after the final price marker stay pending across inactivity windows and join a later Product Chunk; Ratlos does not publish an unpriced tail by itself. Pending media files are still subject to the `MEDIA_TTL_MS` sweep, however: with its 24-hour default, a later Post may include the text but omit media whose staged file has already been swept.
 
@@ -44,7 +45,7 @@ After a Post succeeds, Ratlos deletes its staged media files and clears the mess
 ```bash
 npm install
 cp .env.example .env
-# fill in CHANNEL_ID and SUPPLIER_GROUPS
+# fill in CHANNEL_ID and SUPPLIER_GROUPS; set STREETRATEZ_SUPABASE_ANON_KEY for MWK
 npm start
 ```
 
@@ -90,7 +91,8 @@ You can add a temporary `console.log(await client.getChannels())` in `src/whatsa
 | `MEDIA_TO_TEXT_DELAY_MS` | `1500` | Pause between media and the Shop Block |
 | `POST_PACE_MS` | `3000` | Pause after each published Post |
 | `MEDIA_TTL_MS` | `86400000` | Age at which unpublished media is swept |
-| `DEFAULT_CURRENCY` | `TSh` | Currency for bare prices next to "bei"/"price"/"/=" |
+| `DEFAULT_CURRENCY` | `TSh` | Currency for bare prices next to "bei"/"price"/"/=" (`Kwacha` and `ZMW` both mean ZMW) |
+| `STREETRATEZ_SUPABASE_ANON_KEY` | — | StreetRatez public Supabase key used for parallel-market MWK rates |
 | `LOG_LEVEL` | `info` | pino level |
 | `PUPPETEER_EXECUTABLE_PATH` | — | Chrome/Chromium path when not using the bundled browser |
 
@@ -102,10 +104,10 @@ Prices are found by currency anchor, never by guessing at bare numbers:
 
 - `TSh`, `Tsh`, `TZS`, `shs`, `shilingi` — shillings
 - `$`, `USD`, `dollars` — dollars
-- `Kwacha`, `MWK`, `ZMW`, `K` — kwacha
+- `Kwacha`, `ZMW`, `K` — Zambian kwacha; explicit `MWK` is Malawi kwacha
 - a bare amount directly after `bei`, `price` or `cost`, or before `/=`, is `DEFAULT_CURRENCY`
 
-Ranges stay intact (`TSh 25,000 - 30,000`), duplicates are removed, and currencies are never converted. Sizes, percentages and years are not treated as prices.
+Ranges stay intact (`TSh 25,000 - 30,000`), duplicates are removed, and converted amounts are rounded to whole currency units. TZS and ZMW equivalents use the daily USD-base reference rates from the free [ExchangeRate-API open endpoint](https://open.er-api.com/v6/latest/USD); these are reference rates, not a central-bank quote. MWK uses StreetRatez's USD/MWK parallel-market rate. Rate snapshots are cached in Redis for 24 hours, with the last known rates retained and used when a refresh fails. If a rate is unavailable, the seller's original price is still published and only the conversions requiring that rate are omitted. Set `STREETRATEZ_SUPABASE_ANON_KEY` to enable MWK conversions.
 
 ## Docker
 

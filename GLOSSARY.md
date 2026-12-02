@@ -37,8 +37,12 @@ The final text message of a Post, carrying the Shop's name, message, Price Listi
 _Avoid_: Footer, caption block
 
 **Price Listing**:
-The prices extracted from a Product Chunk's text, kept in the currency the Shop wrote them in, with no conversion.
+The prices extracted from a Product Chunk's text, including any currency equivalents added for the Shop's stated prices.
 _Avoid_: Quote, pricing table
+
+**Parallel Market Rate**:
+An exchange rate for Malawi Kwacha that reflects trading outside the official market.
+_Avoid_: Official MWK rate
 
 **Channel**:
 The public WhatsApp channel where Posts are published and that resellers follow.

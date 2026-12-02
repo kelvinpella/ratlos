@@ -16,6 +16,19 @@ describe('loadConfig', () => {
     assert.equal(config.role, 'all');
   });
 
+  it('loads the optional StreetRatez public key', () => {
+    const config = loadConfig({
+      ...valid,
+      STREETRATEZ_SUPABASE_ANON_KEY: 'public-anon-key',
+    });
+
+    assert.equal(config.streetRatezSupabaseAnonKey, 'public-anon-key');
+  });
+
+  it('accepts ZMW as the default currency for bare prices', () => {
+    assert.equal(loadConfig({ ...valid, DEFAULT_CURRENCY: 'ZMW' }).defaultCurrency, 'ZMW');
+  });
+
   it('refuses a channel id that is not a channel JID', () => {
     assert.throws(
       () => loadConfig({ ...valid, CHANNEL_ID: 'My Channel' }),

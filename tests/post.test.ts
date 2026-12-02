@@ -30,6 +30,67 @@ describe('joinMessageText', () => {
 });
 
 describe('formatPost', () => {
+  it('converts TSh ranges and indents each Shop Block field', () => {
+    const text = formatPost(
+      {
+        groupName: 'Kariakoo Shoes',
+        messages: [message({ text: 'TSh 27,000 - 54,000' })],
+      },
+      'TSh',
+      { tzsPerUsd: 2_700, zmwPerUsd: 21, mwkPerUsd: 4_000 },
+    );
+
+    assert.equal(
+      text,
+      [
+        "*🏪 Shop's name:*",
+        '  Kariakoo Shoes',
+        '',
+        "*📝 Shop's message:*",
+        '  TSh 27,000 - 54,000',
+        '',
+        "*💰 Shop's Price:*",
+        '  🇹🇿 TSh 27,000 - 54,000 🇺🇸 USD 10 - 20 🇿🇲 ZMW 210 - 420 🇲🇼 MWK 40,000 - 80,000',
+        '  _(mwk uses black market rate; rates refreshed daily when available)_',
+        '',
+        "*📞 Shop's Phone:*",
+        '  +255754123456',
+      ].join('\n'),
+    );
+  });
+
+  it('preserves seller-provided USD and ZMW instead of recalculating them', () => {
+    const text = formatPost(
+      {
+        groupName: 'Kariakoo Shoes',
+        messages: [message({ text: 'TSh 27,000, USD 9, ZMW 189' })],
+      },
+      'TSh',
+      { tzsPerUsd: 2_700, zmwPerUsd: 21, mwkPerUsd: 4_000 },
+    );
+
+    assert.match(
+      text,
+      /🇹🇿 TSh 27,000.*🇺🇸 USD 9.*🇿🇲 ZMW 189.*🇲🇼 MWK 40,000/,
+    );
+  });
+
+  it('uses a seller USD price as the conversion basis when no TSh is given', () => {
+    const text = formatPost(
+      {
+        groupName: 'Kariakoo Shoes',
+        messages: [message({ text: 'USD 10' })],
+      },
+      'TSh',
+      { tzsPerUsd: 2_700, zmwPerUsd: 21, mwkPerUsd: 4_000 },
+    );
+
+    assert.match(
+      text,
+      /🇺🇸 USD 10 🇹🇿 TSh 27,000 🇿🇲 ZMW 210 🇲🇼 MWK 40,000/,
+    );
+  });
+
   it('renders bold field headings with separate content and space-separated prices', () => {
     const text = formatPost({
       groupName: 'Kariakoo Shoes',
@@ -43,18 +104,19 @@ describe('formatPost', () => {
       text,
       [
         "*🏪 Shop's name:*",
-        'Kariakoo Shoes',
+        '  Kariakoo Shoes',
         '',
         "*📝 Shop's message:*",
-        'New arrivals available',
-        'Sizes 38-44, TSh 45,000',
-        'TSh 30,000',
+        '  New arrivals available',
+        '  Sizes 38-44, TSh 45,000',
+        '  TSh 30,000',
         '',
         "*💰 Shop's Price:*",
-        'TSh 45,000 TSh 30,000',
+        '  🇹🇿 TSh 45,000 🇹🇿 TSh 30,000',
+        '  _(mwk uses black market rate; rates refreshed daily when available)_',
         '',
         "*📞 Shop's Phone:*",
-        '+255754999999',
+        '  +255754999999',
       ].join('\n'),
     );
   });
@@ -69,16 +131,16 @@ describe('formatPost', () => {
       text,
       [
         "*🏪 Shop's name:*",
-        'Kariakoo Bags',
+        '  Kariakoo Bags',
         '',
         "*📝 Shop's message:*",
-        '-',
+        '  -',
         '',
         "*💰 Shop's Price:*",
-        '-',
+        '  -',
         '',
         "*📞 Shop's Phone:*",
-        '-',
+        '  -',
       ].join('\n'),
     );
   });
@@ -91,6 +153,6 @@ describe('formatPost', () => {
         message({ senderPhone: null, text: 'photo', type: 'image' }),
       ],
     });
-    assert.ok(text.includes("*📞 Shop's Phone:*\n+255754000000"));
+    assert.ok(text.includes("*📞 Shop's Phone:*\n  +255754000000"));
   });
 });

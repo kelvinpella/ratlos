@@ -14,11 +14,13 @@ describe('extractPrices', () => {
     assert.deepEqual(extractPrices('TSh 25,000 - 30,000 kwa pair'), ['TSh 25,000 - 30,000']);
   });
 
-  it('extracts USD and Kwacha without converting', () => {
-    assert.deepEqual(extractPrices('USD 12.50 per piece'), ['USD 12.5']);
+  it('normalizes seller Kwacha to ZMW and preserves explicit MWK', () => {
+    assert.deepEqual(extractPrices('USD 12.50 per piece'), ['USD 13']);
     assert.deepEqual(extractPrices('Bei ni $ 8'), ['USD 8']);
-    assert.deepEqual(extractPrices('Kwacha 350 each'), ['Kwacha 350']);
-    assert.deepEqual(extractPrices('MWK 1,200'), ['Kwacha 1,200']);
+    assert.deepEqual(extractPrices('Kwacha 350 each'), ['ZMW 350']);
+    assert.deepEqual(extractPrices('MWK 1,200'), ['MWK 1,200']);
+    assert.deepEqual(extractPrices('K 500 and 750 K'), ['ZMW 500', 'ZMW 750']);
+    assert.deepEqual(extractPrices('Bei 350', 'Kwacha'), ['ZMW 350']);
   });
 
   it('ignores bare numbers that are not prices', () => {

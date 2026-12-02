@@ -2,6 +2,7 @@ import Redis from 'ioredis';
 import type { Worker } from 'bullmq';
 import type { Logger } from 'pino';
 import { loadConfig, ConfigError } from './config';
+import { createRateProvider } from './currency/rate-provider';
 import { createLogger, logError } from './logger';
 import { startAggregationLoop, type AggregationLoop } from './aggregator/loop';
 import { ingestMessage, type IncomingMessage } from './ingest/message-handler';
@@ -40,6 +41,11 @@ async function main(): Promise<void> {
   const connection = redisConnectionOptions(config.redisUrl);
   const queue = createPublishQueue(connection);
   const postQueue = new BullPostQueue(queue, config.channelId, logger);
+  const rateProvider = createRateProvider({
+    cache: redis,
+    logger,
+    streetRatezAnonKey: config.streetRatezSupabaseAnonKey,
+  });
 
   let loop: AggregationLoop | undefined;
   let worker: Worker<PublishJobData> | undefined;
@@ -84,6 +90,7 @@ async function main(): Promise<void> {
         sender: new WhatsAppChannelSender(client!, config.channelId, logger),
         mediaStore,
         logger,
+        rateProvider,
         defaultCurrency: config.defaultCurrency,
         albumChunkSize: config.albumChunkSize,
         mediaToTextDelayMs: config.mediaToTextDelayMs,

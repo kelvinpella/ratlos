@@ -48,3 +48,10 @@ export interface ChannelSender {
   sendFile(item: MediaPayload, kind: MediaKind): Promise<void>;
   sendText(text: string): Promise<void>;
 }
+
+export interface ExchangeRates {
+  /** Local currency units per USD. */
+  tzsPerUsd?: number;
+  zmwPerUsd?: number;
+  mwkPerUsd?: number;
+}
