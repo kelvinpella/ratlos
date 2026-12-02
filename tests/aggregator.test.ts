@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import pino from 'pino';
+import { splitAtPriceMarkers } from '../src/aggregator/batch';
 import { runAggregationTick } from '../src/aggregator/tick';
 import type { PostBatch, StoredMessage } from '../src/domain/types';
 import type { MessageBuffer } from '../src/redis/message-buffer';
@@ -54,6 +55,47 @@ class FakeBuffer implements MessageBuffer {
 }
 
 describe('runAggregationTick', () => {
+  it('keeps later album siblings in the chunk closed by a price-bearing child', () => {
+    const first = { ...message('first', 1, ''), albumId: 'album-a' };
+    const caption = { ...message('caption', 2, 'TSh 20,000'), albumId: 'album-a' };
+    const sibling = { ...message('sibling', 3, ''), albumId: 'album-a' };
+    const nextPrice = message('next-price', 4, 'TSh 25,000');
+
+    const { chunks, tail } = splitAtPriceMarkers([first, caption, sibling, nextPrice]);
+
+    assert.deepEqual(
+      chunks.map((chunk) => chunk.map(({ id }) => id)),
+      [
+        ['first', 'caption', 'sibling'],
+        ['next-price'],
+      ],
+    );
+    assert.deepEqual(tail, []);
+  });
+
+  it('keeps different album parents separate and leaves unpriced albums pending', () => {
+    const priced = { ...message('priced-caption', 1, 'TSh 20,000'), albumId: 'album-a' };
+    const pricedSibling = { ...message('priced-sibling', 3, ''), albumId: 'album-a' };
+    const unpriced = { ...message('unpriced-first', 2, ''), albumId: 'album-b' };
+    const unpricedSibling = { ...message('unpriced-sibling', 4, ''), albumId: 'album-b' };
+
+    const { chunks, tail } = splitAtPriceMarkers([
+      priced,
+      pricedSibling,
+      unpriced,
+      unpricedSibling,
+    ]);
+
+    assert.deepEqual(
+      chunks.map((chunk) => chunk.map(({ id }) => id)),
+      [['priced-caption', 'priced-sibling']],
+    );
+    assert.deepEqual(
+      tail.map(({ id }) => id),
+      ['unpriced-first', 'unpriced-sibling'],
+    );
+  });
+
   it('only enqueues groups that were idle, with messages in timestamp order', async () => {
     const buffer = new FakeBuffer(['idle@g.us', 'active@g.us'], {
       'idle@g.us': [

@@ -65,7 +65,7 @@ const mediaStore = {
 };
 
 describe('createPostProcessor', () => {
-  it('sends image/video media, then other files, then the formatted text block', async () => {
+  it('sends album images before other files and the formatted text block', async () => {
     const { calls, sender } = recorder();
     const processor = createPostProcessor({
       sender,
@@ -87,10 +87,12 @@ describe('createPostProcessor', () => {
       messages: [
         message({
           id: 'img1',
+          albumId: 'album-1',
           media: { path: 'media/1.jpg', mimetype: 'image/jpeg', filename: null, kind: 'image' },
         }),
         message({
           id: 'img2',
+          albumId: 'album-1',
           media: { path: 'media/2.jpg', mimetype: 'image/jpeg', filename: null, kind: 'image' },
         }),
         message({

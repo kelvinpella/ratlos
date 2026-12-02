@@ -277,6 +277,105 @@ describe(
       assert.equal(await redis.llen(`ratlos:group:${groupId}:pending`), 0);
     });
 
+    it('keeps album siblings with their price child across Redis aggregation cycles', async () => {
+      const groupId = '1210@g.us';
+      const albumId = JSON.stringify([
+        groupId,
+        'album-parent',
+        '255754123456@c.us',
+        false,
+      ]);
+      const batches: PostBatch[] = [];
+      const queue: PostQueue = {
+        async enqueue(batch) {
+          batches.push(batch);
+          return true;
+        },
+      };
+      const albumImage = (id: string, timestamp: number, text: string): StoredMessage => ({
+        ...message(id, groupId, timestamp, text, {
+          path: `media/${id}.jpg`,
+          mimetype: 'image/jpeg',
+          filename: `${id}.jpg`,
+          kind: 'image',
+        }),
+        type: 'image',
+        albumId,
+      });
+
+      await buffer.addMessage(albumImage('album-first', now, ''));
+      now += 1_000;
+      await buffer.addMessage(albumImage('album-caption', now, 'TSh 20,000'));
+      now += 1_000;
+      await buffer.addMessage(albumImage('album-sibling', now, ''));
+      now += 1_000;
+      await buffer.addMessage(message('pending-tail', groupId, now, 'More colors'));
+      now += 60_000;
+
+      assert.equal(
+        await runAggregationTick({
+          buffer,
+          queue,
+          inactivityMs: 60_000,
+          logger,
+          now: () => now,
+        }),
+        1,
+      );
+      assert.deepEqual(
+        batches[0]!.messages.map(({ id }) => id),
+        ['album-first', 'album-caption', 'album-sibling'],
+      );
+      assert.deepEqual(
+        batches[0]!.messages.map(({ albumId: storedAlbumId }) => storedAlbumId),
+        [albumId, albumId, albumId],
+      );
+      assert.equal(await redis.llen(`ratlos:group:${groupId}:pending`), 1);
+      assert.equal(
+        await runAggregationTick({
+          buffer,
+          queue,
+          inactivityMs: 60_000,
+          logger,
+          now: () => now,
+        }),
+        0,
+      );
+
+      now += 1_000;
+      await buffer.addMessage(message('tail-price', groupId, now, 'TSh 30,000'));
+      now += 60_000;
+      assert.equal(
+        await runAggregationTick({
+          buffer,
+          queue,
+          inactivityMs: 60_000,
+          logger,
+          now: () => now,
+        }),
+        1,
+      );
+      assert.deepEqual(
+        batches.map((batch) => batch.messages.map(({ id }) => id)),
+        [
+          ['album-first', 'album-caption', 'album-sibling'],
+          ['pending-tail', 'tail-price'],
+        ],
+      );
+      assert.equal(await redis.llen(`ratlos:group:${groupId}:pending`), 0);
+      assert.equal(
+        await runAggregationTick({
+          buffer,
+          queue,
+          inactivityMs: 60_000,
+          logger,
+          now: () => now,
+        }),
+        0,
+      );
+      assert.equal(batches.length, 2);
+    });
+
     it('queues one timestamp-ordered Post for every price marker and leaves the tail pending', async () => {
       const groupId = '1207@g.us';
       const batches: PostBatch[] = [];
