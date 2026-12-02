@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import type { Logger } from 'pino';
 import type { MediaKind, StoredMessage } from '../domain/types';
 import { isMonitoredGroup } from '../domain/allowlist';
@@ -20,6 +21,7 @@ export interface IncomingMessage {
   type: string;
   timestamp: number;
   hasMedia: boolean;
+  rawData?: unknown;
   location?: LocationLike | null;
   vCards?: string[];
   downloadMedia(): Promise<IncomingAttachment | undefined>;
@@ -61,6 +63,162 @@ const SKIPPED_TYPES = new Set([
   'protocol',
 ]);
 
+const DIAGNOSTIC_HMAC_KEY = randomBytes(32);
+const MAX_RAW_FIELDS = 160;
+const MAX_RAW_DEPTH = 6;
+const MAX_ARRAY_ITEMS = 5;
+const RELATION_FIELD =
+  /album|group|parent|context|quoted|stanza|message|msg|participant|author|from|to|timestamp/i;
+const SENSITIVE_FIELD =
+  /body|caption|text|mediaKey|directPath|encKey|cipher|token|phone|url|filename|data/i;
+let albumProbeSequence = 0;
+
+interface RawDataSummary {
+  fields: string[];
+  relationFingerprints: Array<{ path: string; fingerprint: string }>;
+}
+
+function fingerprint(value: string): string {
+  return createHmac('sha256', DIAGNOSTIC_HMAC_KEY)
+    .update(value)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+function summarizeRawData(rawData: unknown): RawDataSummary {
+  const fields: string[] = [];
+  const relationFingerprints: RawDataSummary['relationFingerprints'] = [];
+  const visited = new WeakSet<object>();
+
+  function visit(value: unknown, path: string, depth: number): void {
+    if (fields.length >= MAX_RAW_FIELDS) return;
+
+    if (value === null) {
+      fields.push(`${path}:null`);
+      return;
+    }
+
+    if (Array.isArray(value)) {
+      fields.push(`${path}:array(${value.length})`);
+      value.slice(0, MAX_ARRAY_ITEMS).forEach((item, index) => {
+        visit(item, `${path}[${index}]`, depth + 1);
+      });
+      if (value.length > MAX_ARRAY_ITEMS) {
+        fields.push(`${path}[...]:truncated`);
+      }
+      return;
+    }
+
+    if (typeof value === 'object') {
+      if (depth >= MAX_RAW_DEPTH) {
+        fields.push(`${path}:object(depth-limit)`);
+        return;
+      }
+      if (visited.has(value)) {
+        fields.push(`${path}:object(circular)`);
+        return;
+      }
+
+      visited.add(value);
+      const entries = Object.entries(value).sort(([left], [right]) =>
+        left.localeCompare(right),
+      );
+      if (entries.length === 0) fields.push(`${path}:object`);
+      for (const [key, child] of entries) {
+        const childPath = `${path}.${key}`;
+        if (
+          (RELATION_FIELD.test(key) ||
+            ['id', 'key', 't'].includes(key.toLowerCase())) &&
+          !SENSITIVE_FIELD.test(key) &&
+          (typeof child === 'string' ||
+            typeof child === 'number' ||
+            typeof child === 'boolean')
+        ) {
+          relationFingerprints.push({
+            path: childPath,
+            fingerprint: fingerprint(String(child)),
+          });
+        }
+        visit(child, childPath, depth + 1);
+        if (fields.length >= MAX_RAW_FIELDS) break;
+      }
+      return;
+    }
+
+    fields.push(`${path}:${typeof value}`);
+  }
+
+  if (rawData === undefined) {
+    fields.push('rawData:unavailable');
+  } else {
+    visit(rawData, '$', 0);
+  }
+
+  return { fields, relationFingerprints };
+}
+
+function logAlbumDiagnostic(
+  message: IncomingMessage,
+  logger: Logger,
+  sequence: number,
+  receivedAt: number,
+): void {
+  const summary = summarizeRawData(message.rawData);
+  const timestamp = Number.isFinite(message.timestamp)
+    ? new Date(message.timestamp * 1_000).toISOString()
+    : null;
+
+  logger.debug(
+    {
+      sequence,
+      receivedAt: new Date(receivedAt).toISOString(),
+      messageRef: fingerprint(message.id._serialized),
+      groupRef: fingerprint(message.from),
+      authorRef: message.author ? fingerprint(message.author) : null,
+      type: message.type,
+      hasMedia: message.hasMedia,
+      hasCaption: Boolean(message.body?.trim()),
+      timestamp,
+      rawDataFields: summary.fields,
+      relationFingerprints: summary.relationFingerprints,
+      fingerprintScope: 'current process only',
+    },
+    'album correlation probe',
+  );
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object'
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function serializedId(value: unknown): string | null {
+  if (typeof value === 'string' && value.length > 0) return value;
+  const id = record(value);
+  const serialized = id?._serialized ?? id?.$1;
+  return typeof serialized === 'string' && serialized.length > 0 ? serialized : null;
+}
+
+function albumParentId(rawData: unknown): string | undefined {
+  const parentKey = record(record(rawData)?.parentMsgKey);
+  if (!parentKey) return undefined;
+
+  const id = serializedId(parentKey.id);
+  const remote = serializedId(parentKey.remote);
+  if (id && remote) {
+    return JSON.stringify([
+      remote,
+      id,
+      serializedId(parentKey.participant),
+      typeof parentKey.fromMe === 'boolean' ? parentKey.fromMe : null,
+    ]);
+  }
+
+  const serialized = serializedId(parentKey._serialized) ?? serializedId(parentKey.$1);
+  return serialized ? JSON.stringify(['serialized', serialized]) : undefined;
+}
+
 function mediaKindForType(type: string): MediaKind | null {
   switch (type) {
     case 'image':
@@ -82,6 +240,8 @@ export async function ingestMessage(
   message: IncomingMessage,
   deps: IngestDeps,
 ): Promise<IngestOutcome> {
+  const receivedAt = Date.now();
+  const sequence = ++albumProbeSequence;
   const messageId = message.id._serialized;
 
   if (message.fromMe) {
@@ -120,6 +280,14 @@ export async function ingestMessage(
     return 'skipped-not-monitored';
   }
 
+  if (
+    message.type === 'album' ||
+    message.type === 'image' ||
+    message.type === 'video'
+  ) {
+    logAlbumDiagnostic(message, deps.logger, sequence, receivedAt);
+  }
+
   if (!(await deps.markSeen(messageId))) {
     deps.logger.debug({ messageId }, 'skipping duplicate message');
     return 'skipped-duplicate';
@@ -150,6 +318,10 @@ export async function ingestMessage(
   }
 
   const mediaKind = mediaKindForType(message.type);
+  const albumId =
+    mediaKind === 'image' || mediaKind === 'video'
+      ? albumParentId(message.rawData)
+      : undefined;
   let media: StoredMessage['media'] = null;
 
   if (message.hasMedia && mediaKind) {
@@ -187,6 +359,7 @@ export async function ingestMessage(
     type: message.type,
     text,
     media,
+    ...(albumId ? { albumId } : {}),
   });
 
   deps.logger.info(

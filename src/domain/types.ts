@@ -18,6 +18,8 @@ export interface StoredMessage {
   type: string;
   text: string;
   media: StoredMedia | null;
+  /** Composite WhatsApp message key shared by child media in one album. */
+  albumId?: string;
 }
 
 export interface PostBatch {

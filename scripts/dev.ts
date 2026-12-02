@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stopProcessTree } from '../src/runtime/process-tree';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const redisUrl = process.env.REDIS_URL?.trim() || 'redis://127.0.0.1:6379';
@@ -80,10 +81,40 @@ async function main(): Promise<void> {
   const stop = (code: number): void => {
     if (stopping) return;
     stopping = true;
-    app?.kill('SIGTERM');
-    redisProcess?.kill('SIGTERM');
-    setTimeout(() => process.exit(code), 500);
+    void (async () => {
+      const stopChild = async (
+        label: string,
+        child: ChildProcess | undefined,
+      ): Promise<boolean> => {
+        if (!child?.pid) return true;
+        try {
+          await stopProcessTree(
+            child.pid,
+            label === 'app'
+              ? { gracePeriodMs: 15_000 }
+              : { gracePeriodMs: 3_000, killWaitMs: 1_000 },
+          );
+          return true;
+        } catch (error) {
+          console.error(`[dev] failed to stop ${label}:`, error);
+          return false;
+        }
+      };
+
+      const stopped = await Promise.all([
+        stopChild('app', app),
+        stopChild('redis', redisProcess),
+      ]);
+      process.exit(stopped.every(Boolean) ? code : 1);
+    })();
   };
+
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.once(signal, () => {
+      console.log(`\n[dev] ${signal} received, shutting down`);
+      stop(0);
+    });
+  }
 
   if (await isRedisReachable(redisUrl)) {
     console.log(`[dev] using Redis at ${redisUrl}`);
@@ -101,7 +132,7 @@ async function main(): Promise<void> {
     redisProcess = spawn(
       'redis-server',
       ['--port', String(port), '--save', '', '--appendonly', 'no'],
-      { stdio: 'inherit' },
+      { detached: process.platform !== 'win32', stdio: 'inherit' },
     );
 
     redisProcess.on('error', (error: NodeJS.ErrnoException) => {
@@ -118,12 +149,14 @@ async function main(): Promise<void> {
       stop(1);
       return;
     }
+    if (stopping) return;
     console.log('[dev] Redis ready');
   }
 
   console.log('[dev] starting the app in watch mode (Ctrl+C stops everything)');
   app = spawn(process.execPath, ['--watch', '--import', 'tsx', 'src/main.ts'], {
     cwd: projectRoot,
+    detached: process.platform !== 'win32',
     stdio: 'inherit',
     env: { ...process.env, ROLE: process.env.ROLE ?? 'all' },
   });
@@ -133,12 +166,6 @@ async function main(): Promise<void> {
     stop(code ?? 0);
   });
 
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => {
-      console.log(`\n[dev] ${signal} received, shutting down`);
-      stop(0);
-    });
-  }
 }
 
 void main();

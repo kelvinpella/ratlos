@@ -113,7 +113,18 @@ export function createPostProcessor(deps: PostProcessorDeps) {
 
   return async (job: Job<PublishJobData>): Promise<{ batchId: string; sentMedia: number }> => {
     const data = job.data;
+    const mediaCount = data.messages.filter((message) => message.media).length;
     let sentMedia = 0;
+
+    deps.logger.info(
+      {
+        batchId: data.batchId,
+        messageCount: data.messages.length,
+        mediaCount,
+        mediaAlreadyDone: data.mediaDone === true,
+      },
+      'processing publish job',
+    );
 
     if (!data.mediaDone) {
       sentMedia = await sendMedia(job, deps);
@@ -138,6 +149,8 @@ export function createPostProcessor(deps: PostProcessorDeps) {
         batchId: data.batchId,
         groupId: data.groupId,
         groupName: data.groupName,
+        mediaCount,
+        mediaAlreadyDone: data.mediaDone === true,
         sentMedia,
       },
       'published channel post',

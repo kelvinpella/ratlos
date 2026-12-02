@@ -143,6 +143,56 @@ describe('ingestMessage', () => {
     assert.equal(stored[0]!.media?.kind, 'image');
   });
 
+  it('stores the normalized parent key for separately delivered album images', async () => {
+    const { base, stored } = deps();
+    const parentKey = (id: string) => ({
+      id,
+      remote: '1203@g.us',
+      participant: '255754123456@c.us',
+      fromMe: false,
+    });
+
+    for (const [messageId, albumParentId] of [
+      ['image-1', 'album-parent'],
+      ['image-2', 'album-parent'],
+      ['image-3', 'different-parent'],
+    ] as const) {
+      await ingestMessage(
+        incoming({
+          id: { _serialized: messageId },
+          type: 'image',
+          body: '',
+          hasMedia: true,
+          rawData: { parentMsgKey: parentKey(albumParentId) },
+          downloadMedia: async () => ({ mimetype: 'image/jpeg', data: 'AAA' }),
+        }),
+        base,
+      );
+    }
+
+    const albumIds = stored.map((item) => Reflect.get(item, 'albumId'));
+    assert.ok(albumIds[0]);
+    assert.equal(albumIds[0], albumIds[1]);
+    assert.notEqual(albumIds[0], albumIds[2]);
+  });
+
+  it('ignores malformed album parent metadata without rejecting the image', async () => {
+    const { base, stored } = deps();
+    const outcome = await ingestMessage(
+      incoming({
+        type: 'image',
+        body: '',
+        hasMedia: true,
+        rawData: { parentMsgKey: { id: 'parent-without-remote' } },
+        downloadMedia: async () => ({ mimetype: 'image/jpeg', data: 'AAA' }),
+      }),
+      base,
+    );
+
+    assert.equal(outcome, 'stored');
+    assert.equal(Reflect.get(stored[0]!, 'albumId'), undefined);
+  });
+
   it('appends a maps link for locations', async () => {
     const { base, stored } = deps();
     await ingestMessage(

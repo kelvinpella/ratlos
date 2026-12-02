@@ -1,4 +1,3 @@
-import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import type { Worker } from 'bullmq';
 import type { Logger } from 'pino';
@@ -7,13 +6,13 @@ import { createLogger } from './logger';
 import { startAggregationLoop, type AggregationLoop } from './aggregator/loop';
 import { ingestMessage, type IncomingMessage } from './ingest/message-handler';
 import { MediaStore } from './media/media-store';
-import { createPublishQueue, PUBLISH_QUEUE } from './queue/publish-queue';
-import { BullPostQueue } from './queue/publish-queue';
+import { BullPostQueue, createPublishQueue } from './queue/publish-queue';
 import { startPublisherWorker } from './queue/publisher-worker';
 import { redisConnectionOptions } from './redis/connection';
 import { RedisMessageBuffer } from './redis/message-buffer';
 import { WhatsAppChannelSender } from './publishing/channel-sender';
 import { createWhatsAppClient } from './whatsapp/client';
+import { stopProcessTree } from './runtime/process-tree';
 import type { PublishJobData } from './domain/types';
 
 async function main(): Promise<void> {
@@ -39,7 +38,7 @@ async function main(): Promise<void> {
   await mediaStore.init();
 
   const connection = redisConnectionOptions(config.redisUrl);
-  const queue = new Queue<PublishJobData>(PUBLISH_QUEUE, { connection });
+  const queue = createPublishQueue(connection);
   const postQueue = new BullPostQueue(queue, config.channelId, logger);
 
   let loop: AggregationLoop | undefined;
@@ -104,24 +103,55 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info({ reason }, 'shutting down');
 
-    const close = async (label: string, action: () => Promise<unknown>): Promise<void> => {
+    let cleanupFailed = false;
+    const close = async (
+      label: string,
+      action: () => Promise<unknown>,
+      timeoutMs = 3_000,
+    ): Promise<boolean> => {
+      let timeout: NodeJS.Timeout | undefined;
       try {
-        await action();
+        await Promise.race([
+          action(),
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error(`timed out after ${timeoutMs}ms`)),
+              timeoutMs,
+            );
+          }),
+        ]);
+        return true;
       } catch (error) {
+        cleanupFailed = true;
         logger.warn({ label, error }, 'error while shutting down');
+        return false;
+      } finally {
+        if (timeout) clearTimeout(timeout);
       }
     };
 
-    await loop?.stop();
-    if (worker) await close('worker', () => worker!.close());
-    await close('queue', () => queue.close());
-    if (client) await close('client', () => client!.destroy());
-    await close('redis', () => redis.quit());
+    if (loop) await close('aggregation loop', () => loop!.stop());
+    if (worker) await close('worker', () => worker!.close(true));
 
-    process.exit(0);
+    const [clientClosed] = await Promise.all([
+      close('client', () => client?.destroy() ?? Promise.resolve(), 3_000),
+      close('queue', () => queue.close()),
+      close('redis', () => redis.quit()),
+    ]);
+
+    const browserPid = client?.pupBrowser?.process()?.pid;
+    if (!clientClosed && browserPid) {
+      await close(
+        'WhatsApp browser process tree',
+        () => stopProcessTree(browserPid, { gracePeriodMs: 1_000, killWaitMs: 1_000 }),
+        2_500,
+      );
+    }
+
+    process.exit(cleanupFailed ? 1 : 0);
   }
 
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.once(signal, () => {
       void shutdown(signal);
     });
