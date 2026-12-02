@@ -4,10 +4,33 @@ import { createConnection } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startSupervisedApp, type SupervisedApp } from './dev-supervisor';
+import {
+  clearInstanceLock,
+  isInstanceRunning,
+  readInstanceLock,
+} from '../src/runtime/instance-lock';
 import { stopProcessTree } from '../src/runtime/process-tree';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const redisUrl = process.env.REDIS_URL?.trim() || 'redis://127.0.0.1:6379';
+const role = (process.env.ROLE?.trim() || 'all').toLowerCase();
+const usesWhatsAppSession = role === 'all' || role === 'bridge';
+const dataDir = resolve(projectRoot, process.env.DATA_DIR?.trim() || './data');
+const sessionDir = resolve(projectRoot, process.env.SESSION_DIR?.trim() || `${dataDir}/session`);
+
+async function stopPreviousInstance(): Promise<void> {
+  const record = await readInstanceLock(sessionDir);
+  if (!record || record.pid === process.pid) return;
+
+  if (!(await isInstanceRunning(record))) {
+    await clearInstanceLock(sessionDir, record.pid);
+    return;
+  }
+
+  console.log(`[dev] stopping the previous app instance (pid ${record.pid})`);
+  await stopProcessTree(record.pid, { gracePeriodMs: 15_000, killWaitMs: 2_000 });
+  await clearInstanceLock(sessionDir, record.pid);
+}
 
 function redisTarget(url: string): { host: string; port: number } | null {
   try {
@@ -115,7 +138,8 @@ async function main(): Promise<void> {
   };
 
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.once(signal, () => {
+    process.on(signal, () => {
+      if (stopping) return;
       console.log(`\n[dev] ${signal} received, shutting down`);
       stop(0);
     });
@@ -160,15 +184,25 @@ async function main(): Promise<void> {
 
   if (stopping) return;
 
+  try {
+    if (usesWhatsAppSession) await stopPreviousInstance();
+  } catch (error) {
+    console.error('[dev] could not stop the previous app instance:', error);
+    stop(1);
+    return;
+  }
+
+  if (stopping) return;
+
   console.log('[dev] starting the app with source watching (Ctrl+C stops everything)');
   try {
     app = startSupervisedApp({
       command: process.execPath,
-      args: ['--import', 'tsx', 'src/main.ts'],
+      args: ['--import', 'tsx', resolve(projectRoot, 'src/main.ts')],
       cwd: projectRoot,
       watchPath: resolve(projectRoot, 'src'),
       stdio: 'inherit',
-      env: { ...process.env, ROLE: process.env.ROLE ?? 'all' },
+      env: { ...process.env, ROLE: role },
       onError: (error) => console.error('[dev] app supervisor error:', error),
       onExit: (code) => {
         console.log(`[dev] app exited (${code}), stopping`);

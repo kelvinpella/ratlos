@@ -12,7 +12,13 @@ import { startPublisherWorker } from './queue/publisher-worker';
 import { redisConnectionOptions } from './redis/connection';
 import { RedisMessageBuffer } from './redis/message-buffer';
 import { WhatsAppChannelSender } from './publishing/channel-sender';
-import { createWhatsAppClient } from './whatsapp/client';
+import { createWhatsAppClient, whatsAppProfileDir } from './whatsapp/client';
+import { reclaimWhatsAppProfile } from './whatsapp/session-recovery';
+import {
+  acquireInstanceLock,
+  clearInstanceLock,
+  InstanceLockError,
+} from './runtime/instance-lock';
 import { stopProcessTree } from './runtime/process-tree';
 import type { PublishJobData } from './domain/types';
 
@@ -30,6 +36,16 @@ async function main(): Promise<void> {
     },
     'starting Ratlos',
   );
+
+  const usesWhatsAppSession = config.role === 'all' || config.role === 'bridge';
+  if (usesWhatsAppSession) {
+    await acquireInstanceLock({
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      sessionDir: config.sessionDir,
+    });
+    await reclaimWhatsAppProfile(whatsAppProfileDir(config), logger);
+  }
 
   const redis = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
   redis.on('error', (error) => logger.error({ error }, 'redis connection error'));
@@ -101,11 +117,11 @@ async function main(): Promise<void> {
 
     client.initialize().catch((error: unknown) => {
       logError(logger, error, 'WhatsApp client failed to initialize');
-      void shutdown('initialize-failed');
+      void shutdown('initialize-failed', 1);
     });
   }
 
-  async function shutdown(reason: string): Promise<void> {
+  async function shutdown(reason: string, exitCode = 0): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ reason }, 'shutting down');
@@ -155,11 +171,15 @@ async function main(): Promise<void> {
       );
     }
 
-    process.exit(cleanupFailed ? 1 : 0);
+    if (usesWhatsAppSession) {
+      await close('instance lock', () => clearInstanceLock(config.sessionDir, process.pid));
+    }
+
+    process.exit(cleanupFailed ? 1 : exitCode);
   }
 
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.once(signal, () => {
+    process.on(signal, () => {
       void shutdown(signal);
     });
   }
@@ -172,6 +192,8 @@ async function main(): Promise<void> {
 main().catch((error: unknown) => {
   if (error instanceof ConfigError) {
     console.error(`Configuration error: ${error.message}`);
+  } else if (error instanceof InstanceLockError) {
+    console.error(`Startup error: ${error.message}`);
   } else {
     console.error(error);
   }

@@ -178,6 +178,17 @@ const CURRENCY_FLAGS: Record<PriceCurrency, string> = {
   MWK: '🇲🇼',
 };
 
+const NON_BREAKING_SPACE = '\u00A0';
+
+/**
+ * Renders a flag/code/amount (and range) as one non-breaking unit, so WhatsApp
+ * can wrap between currencies but never between the three parts of one price.
+ */
+function renderListingPrice(price: PriceAmount): string {
+  const amount = render(price).replaceAll(' ', NON_BREAKING_SPACE);
+  return `${CURRENCY_FLAGS[price.currency]}${NON_BREAKING_SPACE}${amount}`;
+}
+
 /** Adds equivalents for currencies the seller did not provide. */
 export function formatPriceListing(
   text: string,
@@ -191,7 +202,7 @@ export function formatPriceListing(
   const anchorCurrency = (['TSh', 'USD', 'ZMW', 'MWK'] as const).find((currency) =>
     suppliedCurrencies.has(currency),
   );
-  const listed = prices.map((price) => `${CURRENCY_FLAGS[price.currency]} ${render(price)}`);
+  const listed = prices.map(renderListingPrice);
 
   if (!rates || !anchorCurrency) return listed;
 
@@ -201,7 +212,7 @@ export function formatPriceListing(
     if (suppliedCurrencies.has(currency)) continue;
     for (const price of anchorPrices) {
       const converted = convertPrice(price, currency, rates);
-      if (converted) equivalents.push(`${CURRENCY_FLAGS[currency]} ${render(converted)}`);
+      if (converted) equivalents.push(renderListingPrice(converted));
     }
   }
 

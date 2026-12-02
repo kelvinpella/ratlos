@@ -18,6 +18,13 @@ function message(overrides: Partial<StoredMessage> = {}): StoredMessage {
   };
 }
 
+const NBSP = '\u00A0';
+
+/** Makes a flag/code/amount unit non-breaking, as published to the channel. */
+function priceUnit(value: string): string {
+  return value.replaceAll(' ', NBSP);
+}
+
 describe('joinMessageText', () => {
   it('joins texts in order, preserving line breaks and dropping empties', () => {
     const text = joinMessageText([
@@ -50,13 +57,37 @@ describe('formatPost', () => {
         '  TSh 27,000 - 54,000',
         '',
         "*💰 Shop's Price:*",
-        '  🇹🇿 TSh 27,000 - 54,000 🇺🇸 USD 10 - 20 🇿🇲 ZMW 210 - 420 🇲🇼 MWK 40,000 - 80,000',
+        `  ${[
+          priceUnit('🇹🇿 TSh 27,000 - 54,000'),
+          priceUnit('🇺🇸 USD 10 - 20'),
+          priceUnit('🇿🇲 ZMW 210 - 420'),
+          priceUnit('🇲🇼 MWK 40,000 - 80,000'),
+        ].join(' ')}`,
         '  _(mwk uses black market rate; rates refreshed daily when available)_',
         '',
         "*📞 Shop's Phone:*",
         '  +255754123456',
       ].join('\n'),
     );
+  });
+
+  it('keeps each flag, currency code and amount in one unbreakable chunk', () => {
+    const text = formatPost(
+      {
+        groupName: 'Kariakoo Shoes',
+        messages: [message({ text: 'TSh 27,000, USD 9, ZMW 189' })],
+      },
+      'TSh',
+      { tzsPerUsd: 2_700, zmwPerUsd: 21, mwkPerUsd: 4_000 },
+    );
+
+    const priceLine = text.split('\n').find((line) => line.includes('🇹🇿')) ?? '';
+    assert.deepEqual(priceLine.trim().split(' '), [
+      priceUnit('🇹🇿 TSh 27,000'),
+      priceUnit('🇺🇸 USD 9'),
+      priceUnit('🇿🇲 ZMW 189'),
+      priceUnit('🇲🇼 MWK 40,000'),
+    ]);
   });
 
   it('preserves seller-provided USD and ZMW instead of recalculating them', () => {
@@ -71,7 +102,7 @@ describe('formatPost', () => {
 
     assert.match(
       text,
-      /🇹🇿 TSh 27,000.*🇺🇸 USD 9.*🇿🇲 ZMW 189.*🇲🇼 MWK 40,000/,
+      /🇹🇿\sTSh\s27,000.*🇺🇸\sUSD\s9.*🇿🇲\sZMW\s189.*🇲🇼\sMWK\s40,000/,
     );
   });
 
@@ -87,7 +118,7 @@ describe('formatPost', () => {
 
     assert.match(
       text,
-      /🇺🇸 USD 10 🇹🇿 TSh 27,000 🇿🇲 ZMW 210 🇲🇼 MWK 40,000/,
+      /🇺🇸\sUSD\s10 🇹🇿\sTSh\s27,000 🇿🇲\sZMW\s210 🇲🇼\sMWK\s40,000/,
     );
   });
 
@@ -112,7 +143,7 @@ describe('formatPost', () => {
         '  TSh 30,000',
         '',
         "*💰 Shop's Price:*",
-        '  🇹🇿 TSh 45,000 🇹🇿 TSh 30,000',
+        `  ${priceUnit('🇹🇿 TSh 45,000')} ${priceUnit('🇹🇿 TSh 30,000')}`,
         '  _(mwk uses black market rate; rates refreshed daily when available)_',
         '',
         "*📞 Shop's Phone:*",

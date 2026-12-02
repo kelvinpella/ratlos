@@ -99,7 +99,7 @@ describe('createPostProcessor', () => {
 
     assert.match(
       texts[0] ?? '',
-      /🇹🇿 TSh 27,000 🇺🇸 USD 10 🇿🇲 ZMW 210 🇲🇼 MWK 40,000/,
+      /🇹🇿\sTSh\s27,000 🇺🇸\sUSD\s10 🇿🇲\sZMW\s210 🇲🇼\sMWK\s40,000/,
     );
   });
 
@@ -128,7 +128,7 @@ describe('createPostProcessor', () => {
       }),
     );
 
-    assert.match(texts[0] ?? '', /🇹🇿 TSh 27,000/);
+    assert.match(texts[0] ?? '', /🇹🇿\sTSh\s27,000/);
     assert.doesNotMatch(texts[0] ?? '', /🇺🇸 USD|🇿🇲 ZMW|🇲🇼 MWK/);
   });
 
