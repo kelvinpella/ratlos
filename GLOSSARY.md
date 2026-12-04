@@ -40,6 +40,10 @@ _Avoid_: Footer, caption block
 The prices extracted from a Product Chunk's text, including any currency equivalents added for the Shop's stated prices.
 _Avoid_: Quote, pricing table
 
+**Bare Price**:
+An amount written without a currency anchor, accepted only when local price context makes it a price: a price cue or currency on the same line, a numeric list continuation line, or a list carrying a grouping or scale signal.
+_Avoid_: Unanchored price, implicit price
+
 **Parallel Market Rate**:
 An exchange rate for Malawi Kwacha that reflects trading outside the official market.
 _Avoid_: Official MWK rate

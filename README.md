@@ -100,14 +100,16 @@ Because the tick runs once a minute and a completed chunk is only flushed after 
 
 ### Price extraction
 
-Prices are found by currency anchor, never by guessing at bare numbers:
+Prices are found by currency anchor, price cue, or a local price-list context:
 
-- `TSh`, `Tsh`, `TZS`, `shs`, `shilingi` — shillings
+- `TSh`, `Tsh`, `Tshs`, `TZS`, `shs`, `shilingi` — shillings
 - `$`, `USD`, `dollars` — dollars
-- `Kwacha`, `ZMW`, `K` — Zambian kwacha; explicit `MWK` is Malawi kwacha
-- a bare amount directly after `bei`, `price` or `cost`, or before `/=`, is `DEFAULT_CURRENCY`
+- `Kwacha`, `ZMW`, `K` — Zambian kwacha; explicit `MWK` is Malawi kwacha. A digit-glued `K` means thousand (`100K`); a standalone `K` means kwacha (`K 500`, `750 K`).
+- cues `bei`, `bei yake`, `bei yetu`, `bei zetu`, `price`, `cost`, `kuanzia`, `jumla` and `rejareja` use `DEFAULT_CURRENCY`; so do `/=` and a trailing `/`
+- shorthand `k` and `mil` after a number, plus Swahili `laki`, `milioni` and `elfu`/`elf` with digits or numerals (`laki tano` = 500,000)
+- a bare number is accepted only inside a local price list: a cue or currency on the same line, a number-list continuation line, or a list containing a grouping or scale signal
 
-Ranges stay intact (`TSh 25,000 - 30,000`), duplicates are removed, and converted amounts are rounded to whole currency units. TZS and ZMW equivalents use the daily USD-base reference rates from the free [ExchangeRate-API open endpoint](https://open.er-api.com/v6/latest/USD); these are reference rates, not a central-bank quote. MWK uses StreetRatez's USD/MWK parallel-market rate. Rate snapshots are cached in Redis for 24 hours, with the last known rates retained and used when a refresh fails. If a rate is unavailable, the seller's original price is still published and only the conversions requiring that rate are omitted. Set `STREETRATEZ_SUPABASE_ANON_KEY` to enable MWK conversions.
+Separators are resolved rather than stripped: `30.000` is 30,000 for shillings, `1.000,50` is 1,000.50, and `600,000.00` is 600,000. Phones, size lists, quantities, glued specs, percentages, dates and model years are masked. Ranges stay intact (`TSh 25,000 - 30,000`, `hadi`, `mpaka`) unless a comma-separated tier precedes the left amount. Duplicates are removed, and converted amounts are rounded to whole currency units. TZS and ZMW equivalents use the daily USD-base reference rates from the free [ExchangeRate-API open endpoint](https://open.er-api.com/v6/latest/USD); these are reference rates, not a central-bank quote. MWK uses StreetRatez's USD/MWK parallel-market rate. Rate snapshots are cached in Redis for 24 hours, with the last known rates retained and used when a refresh fails. If a rate is unavailable, the seller's original price is still published and only the conversions requiring that rate are omitted. Set `STREETRATEZ_SUPABASE_ANON_KEY` to enable MWK conversions.
 
 ## Docker
 

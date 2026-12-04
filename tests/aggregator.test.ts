@@ -96,6 +96,34 @@ describe('runAggregationTick', () => {
     );
   });
 
+  it('treats a caption with a price, size list and phone as one marker', () => {
+    const caption = message(
+      'caption',
+      1,
+      'Bei 25,000 Fullboxed Size 40,41,42,43,44,45 ... Wasiliana nasi +255658875182',
+    );
+
+    const { chunks, tail } = splitAtPriceMarkers([caption]);
+
+    assert.deepEqual(
+      chunks.map((chunk) => chunk.map(({ id }) => id)),
+      [['caption']],
+    );
+    assert.deepEqual(tail, []);
+  });
+
+  it('does not treat a phone-only message as a marker', () => {
+    const phoneOnly = message('phone-only', 1, 'Wasiliana nasi +255658875182');
+
+    const { chunks, tail } = splitAtPriceMarkers([phoneOnly]);
+
+    assert.deepEqual(chunks, []);
+    assert.deepEqual(
+      tail.map(({ id }) => id),
+      ['phone-only'],
+    );
+  });
+
   it('only enqueues groups that were idle, with messages in timestamp order', async () => {
     const buffer = new FakeBuffer(['idle@g.us', 'active@g.us'], {
       'idle@g.us': [
